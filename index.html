@@ -116,6 +116,7 @@
   <div id="fundo"></div>
   <div id="painel" role="dialog" aria-modal="true" aria-labelledby="painelTitulo">
     <h3 id="painelTitulo">Corrigir gasto</h3>
+    <div id="eFrase" style="font-size:14px;color:var(--suave);margin-bottom:4px"></div>
     <label for="eValor">Valor (R$)</label>
     <input id="eValor" type="text" inputmode="decimal">
     <label for="eDesc">Descrição</label>
@@ -166,7 +167,7 @@
     salvarTudo(); desenhar();
     $('frase').value = '';
     dicaPadrao();
-    avisar('Guardado: ' + reais(g.valor) + ' · ' + g.categoria, function () {
+    avisar('Ouvi “' + frase.trim() + '” → ' + reais(g.valor) + ' · ' + g.categoria, function () {
       gastos = gastos.filter(function (x) { return x.id !== g.id; });
       salvarTudo(); desenhar();
     });
@@ -206,11 +207,12 @@
 
     rec.onstart = function () { ouvindo = true; $('mic').classList.add('ouvindo'); dica('Ouvindo… pode falar.'); };
     rec.onresult = function (ev) {
-      var txt = '', final = false;
-      for (var i = 0; i < ev.results.length; i++) { txt += ev.results[i][0].transcript; if (ev.results[i].isFinal) final = true; }
-      textoFalado = txt.trim();
+      // O Safari do iPhone às vezes repete a frase em pedaços acumulados; usamos só o resultado mais recente.
+      var ultimo = ev.results[ev.results.length - 1];
+      textoFalado = (ultimo[0].transcript || '').trim();
       $('frase').value = textoFalado;
-      if (final && !jaRegistrou) { jaRegistrou = true; try { rec.stop(); } catch (e) {} registrar(textoFalado); }
+      dica('Ouvindo: “' + textoFalado + '”');
+      if (ultimo.isFinal) { try { rec.stop(); } catch (e) {} } // guarda quando o microfone desligar
     };
     rec.onerror = function (ev) {
       pararOuvir();
@@ -297,6 +299,7 @@
     var g = gastos.find(function (x) { return x.id === id; });
     if (!g) return;
     editandoId = id;
+    $('eFrase').textContent = g.frase ? 'Você disse: “' + g.frase + '”' : '';
     $('eValor').value = g.valor.toFixed(2).replace('.', ',');
     $('eDesc').value = g.descricao;
     $('eCat').value = g.categoria;
