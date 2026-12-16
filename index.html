@@ -75,6 +75,7 @@
   #faixa .txt b { font-size: 15px; }
   #faixa button { background: none; border: 0; color: var(--verde); font-weight: 700; font-size: 14px; padding: 6px; }
   .evento-li .cat { font-size: 13px; }
+  .tag { display: inline-block; background: var(--verde-claro); color: var(--verde); border-radius: 999px; padding: 1px 8px; font-size: 12px; font-weight: 600; margin-left: 4px; }
   #pEvento .linha { display: flex; justify-content: space-between; padding: 6px 0; font-size: 15px; border-bottom: 1px solid var(--linha); }
   #pEvento .linha:last-child { border-bottom: 0; }
   #pEvento .grande { font-size: 28px; font-weight: 700; margin: 4px 0 2px; }
@@ -507,7 +508,7 @@
       var bb = document.createElement('b'); bb.textContent = at.nome + ' · ' + reais(totalDe(gastosDoEvento(at.id)));
       $('faixaTxt').appendChild(bb);
       $('faixaTxt').appendChild(document.createElement('br'));
-      $('faixaTxt').appendChild(document.createTextNode('Os gastos novos vão para este evento.'));
+      $('faixaTxt').appendChild(document.createTextNode('Os gastos novos ganham esta etiqueta.'));
     }
     var le = $('listaEventos'); le.innerHTML = '';
     $('secEventos').style.display = eventos.length ? '' : 'none';
@@ -550,7 +551,8 @@
       li.innerHTML = '<div class="info"><div class="desc"></div><div class="cat"></div></div><div class="val"></div>';
       li.querySelector('.desc').textContent = g.descricao;
       var evG = g.evento && eventoPorId(g.evento);
-      li.querySelector('.cat').textContent = g.categoria + (evG ? ' · ' + evG.nome : '') + (original(g) ? ' · ' + original(g) : '');
+      li.querySelector('.cat').textContent = g.categoria + (original(g) ? ' · ' + original(g) : '');
+      if (evG) { var tg = document.createElement('span'); tg.className = 'tag'; tg.textContent = '🏷️ ' + evG.nome; li.querySelector('.cat').appendChild(tg); }
       li.querySelector('.val').textContent = reais(g.valor);
       li.addEventListener('click', function () { abrirEdicao(g.id); });
       ul.appendChild(li);
