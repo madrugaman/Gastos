@@ -49,8 +49,11 @@ function lerCorpo(req) {
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ erro: 'use POST' });
 
-  const codigo = process.env.APP_CODIGO;
-  if (!codigo || req.headers['x-codigo'] !== codigo) return res.status(401).json({ erro: 'codigo' });
+  const codigo = (process.env.APP_CODIGO || '').trim();
+  if (!codigo) return res.status(500).json({ erro: 'sem-codigo' });
+  if (!process.env.ANTHROPIC_API_KEY) return res.status(500).json({ erro: 'sem-chave' });
+  const recebido = String(req.headers['x-codigo'] || '').trim();
+  if (recebido.toLowerCase() !== codigo.toLowerCase()) return res.status(401).json({ erro: 'codigo' });
 
   const corpo = lerCorpo(req);
   const frase = String(corpo.frase || '').slice(0, 500).trim();
@@ -89,9 +92,14 @@ export default async function handler(req, res) {
     if (saida.acao === 'registrar' && !saida.gastos.length) saida.acao = 'perguntar';
     return res.status(200).json(saida);
   } catch (e) {
-    if (e instanceof Anthropic.AuthenticationError) return res.status(500).json({ erro: 'chave' });
-    if (e instanceof Anthropic.RateLimitError) return res.status(503).json({ erro: 'limite' });
-    if (e instanceof Anthropic.APIError) return res.status(502).json({ erro: 'ia', status: e.status });
-    return res.status(500).json({ erro: 'interno' });
+    const detalhe = String((e && e.message) || e).slice(0, 300);
+    if (e instanceof Anthropic.AuthenticationError) return res.status(500).json({ erro: 'chave', detalhe });
+    if (e instanceof Anthropic.PermissionDeniedError) return res.status(500).json({ erro: 'chave', detalhe });
+    if (e instanceof Anthropic.RateLimitError) return res.status(503).json({ erro: 'limite', detalhe });
+    if (e instanceof Anthropic.APIError) {
+      const semCredito = /credit|billing|balance/i.test(detalhe);
+      return res.status(502).json({ erro: semCredito ? 'credito' : 'ia', status: e.status, detalhe });
+    }
+    return res.status(500).json({ erro: 'interno', detalhe });
   }
 }

@@ -200,7 +200,19 @@
         throw { motivo: 'Sem o código, a IA não funciona.' };
       }
       if (resp.status === 404) throw { motivo: '' };   // sem servidor de IA (ex.: GitHub Pages)
-      if (!resp.ok) throw { motivo: resp.status === 401 ? 'Código do app errado.' : 'A IA não respondeu agora.' };
+      if (resp.status === 401) { localStorage.removeItem(CHAVE_CODIGO); throw { motivo: 'Código do app errado. Na próxima frase ele pede de novo.' }; }
+      if (!resp.ok) {
+        return resp.json().catch(function () { return {}; }).then(function (j) {
+          var MOTIVOS = {
+            'sem-codigo': 'Falta a variável APP_CODIGO na Vercel.',
+            'sem-chave': 'Falta a variável ANTHROPIC_API_KEY na Vercel.',
+            'chave': 'A chave da IA não foi aceita.',
+            'credito': 'A conta da IA está sem crédito.',
+            'limite': 'A IA está ocupada, tente de novo em instantes.'
+          };
+          throw { motivo: (MOTIVOS[j.erro] || 'A IA não respondeu agora.') + (j.detalhe ? ' [' + j.detalhe + ']' : ' [erro ' + resp.status + ']') };
+        });
+      }
       return resp.json();
     });
   }
