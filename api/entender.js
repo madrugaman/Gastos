@@ -49,7 +49,7 @@ function lerCorpo(req) {
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ erro: 'use POST' });
 
-  const codigo = (process.env.APP_CODIGO || '').trim();
+  const codigo = (process.env.APP_CODIGO || process.env.CODIGO_APP || '').trim(); // aceita os dois nomes
   if (!codigo) return res.status(500).json({ erro: 'sem-codigo' });
   if (!process.env.ANTHROPIC_API_KEY) return res.status(500).json({ erro: 'sem-chave' });
   const recebido = String(req.headers['x-codigo'] || '').trim();
