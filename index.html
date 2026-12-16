@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Gastos">
+<meta name="theme-color" content="#168060">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<title>Gastos</title>
+<style>
+  :root {
+    --verde: #168060; --verde-claro: #e6f4ef; --fundo: #f6f7f8; --cartao: #fff;
+    --texto: #1b1f23; --suave: #6a737d; --linha: #e4e7ea; --vermelho: #c0392b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --verde-claro: #12352b; --fundo: #111315; --cartao: #1c1f22; --texto: #eef0f2; --suave: #9aa3ab; --linha: #2c3034; }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--fundo); color: var(--texto);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 24px); max-width: 520px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: baseline; }
+  h1 { font-size: 22px; margin: 0; }
+  .total { font-size: 14px; color: var(--suave); }
+  .total b { color: var(--texto); font-size: 17px; }
+
+  .falar { display: flex; flex-direction: column; align-items: center; margin: 28px 0 18px; }
+  #mic { width: 132px; height: 132px; border-radius: 50%; border: 0; background: var(--verde); color: #fff;
+    display: grid; place-items: center; box-shadow: 0 8px 24px rgba(22,128,96,.35); transition: transform .15s; }
+  #mic:active { transform: scale(.96); }
+  #mic svg { width: 56px; height: 56px; }
+  #mic.ouvindo { background: var(--vermelho); box-shadow: 0 0 0 0 rgba(192,57,43,.5); animation: pulso 1.2s infinite; }
+  @keyframes pulso { 0% { box-shadow: 0 0 0 0 rgba(192,57,43,.5);} 100% { box-shadow: 0 0 0 28px rgba(192,57,43,0);} }
+  #dica { margin-top: 14px; text-align: center; color: var(--suave); font-size: 15px; min-height: 40px; line-height: 1.35; }
+  #dica.erro { color: var(--vermelho); }
+
+  form.digitar { display: flex; gap: 8px; }
+  form.digitar input { flex: 1; font-size: 17px; padding: 14px; border-radius: 14px; border: 1px solid var(--linha);
+    background: var(--cartao); color: var(--texto); min-width: 0; }
+  button { font: inherit; cursor: pointer; }
+  .btn { border: 0; border-radius: 14px; padding: 0 18px; font-size: 16px; font-weight: 600; background: var(--verde); color: #fff; }
+  .btn.sec { background: var(--linha); color: var(--texto); }
+  .btn.perigo { background: transparent; color: var(--vermelho); }
+
+  #aviso { position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 16px); max-width: 496px; margin: 0 auto;
+    background: #1b1f23; color: #fff; border-radius: 16px; padding: 14px 16px; display: none; align-items: center; gap: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.25); z-index: 20; }
+  #aviso.on { display: flex; }
+  #aviso span { flex: 1; font-size: 15px; }
+  #aviso button { background: transparent; border: 0; color: #7fe0bd; font-weight: 700; font-size: 15px; padding: 6px; }
+
+  h2 { font-size: 15px; color: var(--suave); font-weight: 600; margin: 28px 0 8px; }
+  .dia { font-size: 13px; color: var(--suave); margin: 14px 4px 6px; text-transform: capitalize; }
+  ul { list-style: none; margin: 0; padding: 0; background: var(--cartao); border-radius: 14px; overflow: hidden; }
+  li { display: flex; align-items: center; gap: 12px; padding: 13px 14px; border-bottom: 1px solid var(--linha); cursor: pointer; }
+  li:last-child { border-bottom: 0; }
+  li .info { flex: 1; min-width: 0; }
+  li .desc { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  li .cat { font-size: 13px; color: var(--suave); }
+  li .val { font-weight: 600; font-variant-numeric: tabular-nums; }
+  li.novo { animation: brilho 1.5s; }
+  @keyframes brilho { from { background: var(--verde-claro);} to { background: var(--cartao);} }
+  .vazio { text-align: center; color: var(--suave); padding: 24px 8px; font-size: 15px; }
+
+  .rodape { margin-top: 28px; text-align: center; }
+  .rodape button { background: none; border: 0; color: var(--verde); font-size: 15px; padding: 10px; }
+
+  /* painel de edição */
+  #fundo { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; z-index: 30; }
+  #painel { position: fixed; left: 0; right: 0; bottom: 0; max-width: 520px; margin: 0 auto; background: var(--cartao);
+    border-radius: 20px 20px 0 0; padding: 20px 16px calc(env(safe-area-inset-bottom) + 20px); display: none; z-index: 31; }
+  #fundo.on, #painel.on { display: block; }
+  #painel h3 { margin: 0 0 14px; font-size: 18px; }
+  #painel label { display: block; font-size: 13px; color: var(--suave); margin: 12px 0 4px; }
+  #painel input, #painel select { width: 100%; font-size: 17px; padding: 12px; border-radius: 12px; border: 1px solid var(--linha);
+    background: var(--fundo); color: var(--texto); -webkit-appearance: none; appearance: none; }
+  #painel select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%236a737d' stroke-width='2'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 14px center; padding-right: 36px; }
+  #painel .acoes { display: flex; gap: 8px; margin-top: 20px; }
+  #painel .acoes .btn { flex: 1; height: 48px; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Gastos</h1>
+    <div class="total">Este mês: <b id="totalMes">R$ 0,00</b></div>
+  </header>
+
+  <section class="falar">
+    <button id="mic" aria-label="Falar um gasto">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/><path d="M8 21h8"/>
+      </svg>
+    </button>
+    <div id="dica">Toque e fale, por exemplo:<br>“gastei 35 reais no almoço”</div>
+  </section>
+
+  <form class="digitar" id="form" autocomplete="off">
+    <input id="frase" type="text" enterkeyhint="done" placeholder="Ou digite aqui…" aria-label="Digite o gasto">
+    <button class="btn" type="submit">OK</button>
+  </form>
+
+  <h2>Últimos gastos</h2>
+  <div id="lista"></div>
+
+  <div class="rodape">
+    <button id="exportar" type="button">Exportar planilha (cópia de segurança)</button>
+  </div>
+
+  <div id="aviso" role="status"><span id="avisoTexto"></span><button id="avisoBotao" type="button">Desfazer</button></div>
+
+  <div id="fundo"></div>
+  <div id="painel" role="dialog" aria-modal="true" aria-labelledby="painelTitulo">
+    <h3 id="painelTitulo">Corrigir gasto</h3>
+    <label for="eValor">Valor (R$)</label>
+    <input id="eValor" type="text" inputmode="decimal">
+    <label for="eDesc">Descrição</label>
+    <input id="eDesc" type="text">
+    <label for="eCat">Categoria</label>
+    <select id="eCat"></select>
+    <label for="eData">Dia</label>
+    <input id="eData" type="date">
+    <div class="acoes">
+      <button class="btn perigo" id="eApagar" type="button">Apagar</button>
+      <button class="btn sec" id="eCancelar" type="button">Cancelar</button>
+      <button class="btn" id="eSalvar" type="button">Salvar</button>
+    </div>
+  </div>
+
+<script src="parser.js"></script>
+<script>
+(function () {
+  var CHAVE = 'gastos.v1', CHAVE_APRENDIDO = 'gastos.aprendido.v1';
+  var $ = function (id) { return document.getElementById(id); };
+  var gastos = ler(CHAVE, []);
+  var aprendido = ler(CHAVE_APRENDIDO, {});
+  var desfazer = null, timerAviso = null, editandoId = null, ultimoNovo = null;
+
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+
+  function ler(k, padrao) { try { return JSON.parse(localStorage.getItem(k)) || padrao; } catch (e) { return padrao; } }
+  function salvarTudo() { localStorage.setItem(CHAVE, JSON.stringify(gastos)); localStorage.setItem(CHAVE_APRENDIDO, JSON.stringify(aprendido)); }
+  function reais(v) { return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
+  function chaveDesc(d) { return (d || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim(); }
+  function novoId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  function diaLocal(iso) { var d = new Date(iso); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+
+  // ---------- registrar ----------
+  function registrar(frase) {
+    var r = Gastos.parseGasto(frase);
+    if (r.erro === 'vazio') return false;
+    if (r.erro) {
+      dica('Não achei o valor em “' + frase + '”. Tente: “gastei 35 reais no almoço”.', true);
+      $('frase').value = frase;
+      return false;
+    }
+    var lembrado = aprendido[chaveDesc(r.descricao)];
+    if (lembrado) r.categoria = lembrado;
+    var g = { id: novoId(), valor: r.valor, categoria: r.categoria, descricao: r.descricao, data: r.data, frase: frase };
+    gastos.unshift(g);
+    ultimoNovo = g.id;
+    salvarTudo(); desenhar();
+    $('frase').value = '';
+    dicaPadrao();
+    avisar('Guardado: ' + reais(g.valor) + ' · ' + g.categoria, function () {
+      gastos = gastos.filter(function (x) { return x.id !== g.id; });
+      salvarTudo(); desenhar();
+    });
+    return true;
+  }
+
+  $('form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    registrar($('frase').value);
+    $('frase').blur();
+  });
+
+  // ---------- voz ----------
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var rec = null, ouvindo = false, textoFalado = '', jaRegistrou = false;
+
+  function dica(t, erro) { $('dica').innerHTML = ''; $('dica').textContent = t; $('dica').classList.toggle('erro', !!erro); }
+  function dicaPadrao() { $('dica').classList.remove('erro'); $('dica').innerHTML = 'Toque e fale, por exemplo:<br>“gastei 35 reais no almoço”'; }
+  function dicaTeclado(motivo) {
+    dica(motivo + ' Dica: toque no campo abaixo e use o microfone do teclado do iPhone.', true);
+  }
+
+  function pararOuvir() {
+    ouvindo = false;
+    $('mic').classList.remove('ouvindo');
+  }
+
+  $('mic').addEventListener('click', function () {
+    if (!SR) { dicaTeclado('Este navegador não deixa o app ouvir.'); $('frase').focus(); return; }
+    if (ouvindo && rec) { rec.stop(); return; }
+    rec = new SR();
+    rec.lang = 'pt-BR';
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
+    textoFalado = ''; jaRegistrou = false;
+
+    rec.onstart = function () { ouvindo = true; $('mic').classList.add('ouvindo'); dica('Ouvindo… pode falar.'); };
+    rec.onresult = function (ev) {
+      var txt = '', final = false;
+      for (var i = 0; i < ev.results.length; i++) { txt += ev.results[i][0].transcript; if (ev.results[i].isFinal) final = true; }
+      textoFalado = txt.trim();
+      $('frase').value = textoFalado;
+      if (final && !jaRegistrou) { jaRegistrou = true; try { rec.stop(); } catch (e) {} registrar(textoFalado); }
+    };
+    rec.onerror = function (ev) {
+      pararOuvir();
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        dicaTeclado('O iPhone não deixou usar o microfone. Confira se a Siri está ligada e se o Safari pode usar o microfone.');
+      } else if (ev.error === 'no-speech') {
+        dica('Não ouvi nada. Toque e fale de novo.', true);
+      } else if (ev.error !== 'aborted') {
+        dicaTeclado('A voz falhou (' + ev.error + ').');
+      }
+    };
+    rec.onend = function () {
+      pararOuvir();
+      // No iPhone às vezes a frase não chega marcada como "final": guardamos o que ouvimos.
+      if (!jaRegistrou && textoFalado) { jaRegistrou = true; registrar(textoFalado); }
+      else if (!jaRegistrou && !$('dica').classList.contains('erro')) dicaPadrao();
+    };
+    try { rec.start(); } catch (e) { pararOuvir(); dicaTeclado('Não consegui ligar o microfone.'); }
+  });
+
+  // ---------- lista ----------
+  function desenhar() {
+    var agora = new Date(), mes = agora.getFullYear() + '-' + String(agora.getMonth() + 1).padStart(2, '0');
+    var total = gastos.filter(function (g) { return diaLocal(g.data).slice(0, 7) === mes; })
+                      .reduce(function (s, g) { return s + g.valor; }, 0);
+    $('totalMes').textContent = reais(total);
+
+    var lista = $('lista');
+    lista.innerHTML = '';
+    if (!gastos.length) {
+      lista.innerHTML = '<div class="vazio">Nenhum gasto ainda.<br>Toque no microfone para anotar o primeiro.</div>';
+      return;
+    }
+    var ordenados = gastos.slice().sort(function (a, b) { return b.data.localeCompare(a.data); }).slice(0, 60);
+    var hoje = diaLocal(agora.toISOString());
+    var ontemD = new Date(agora); ontemD.setDate(ontemD.getDate() - 1);
+    var ontem = diaLocal(ontemD.toISOString());
+    var diaAtual = null, ul = null;
+    ordenados.forEach(function (g) {
+      var d = diaLocal(g.data);
+      if (d !== diaAtual) {
+        diaAtual = d;
+        var t = document.createElement('div');
+        t.className = 'dia';
+        t.textContent = d === hoje ? 'Hoje' : d === ontem ? 'Ontem' :
+          new Date(g.data).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+        lista.appendChild(t);
+        ul = document.createElement('ul');
+        lista.appendChild(ul);
+      }
+      var li = document.createElement('li');
+      if (g.id === ultimoNovo) li.className = 'novo';
+      li.innerHTML = '<div class="info"><div class="desc"></div><div class="cat"></div></div><div class="val"></div>';
+      li.querySelector('.desc').textContent = g.descricao;
+      li.querySelector('.cat').textContent = g.categoria;
+      li.querySelector('.val').textContent = reais(g.valor);
+      li.addEventListener('click', function () { abrirEdicao(g.id); });
+      ul.appendChild(li);
+    });
+    ultimoNovo = null;
+  }
+
+  // ---------- aviso com desfazer ----------
+  function avisar(texto, acaoDesfazer) {
+    $('avisoTexto').textContent = texto;
+    desfazer = acaoDesfazer;
+    $('avisoBotao').style.display = acaoDesfazer ? '' : 'none';
+    $('aviso').classList.add('on');
+    clearTimeout(timerAviso);
+    timerAviso = setTimeout(function () { $('aviso').classList.remove('on'); desfazer = null; }, 6000);
+  }
+  $('avisoBotao').addEventListener('click', function () {
+    if (desfazer) desfazer();
+    desfazer = null;
+    $('aviso').classList.remove('on');
+    avisar('Desfeito.', null);
+  });
+
+  // ---------- editar / apagar ----------
+  Gastos.CATEGORIAS.forEach(function (c) {
+    var o = document.createElement('option'); o.value = c; o.textContent = c; $('eCat').appendChild(o);
+  });
+  function abrirEdicao(id) {
+    var g = gastos.find(function (x) { return x.id === id; });
+    if (!g) return;
+    editandoId = id;
+    $('eValor').value = g.valor.toFixed(2).replace('.', ',');
+    $('eDesc').value = g.descricao;
+    $('eCat').value = g.categoria;
+    $('eData').value = diaLocal(g.data);
+    $('fundo').classList.add('on'); $('painel').classList.add('on');
+  }
+  function fecharEdicao() { editandoId = null; $('fundo').classList.remove('on'); $('painel').classList.remove('on'); }
+  $('fundo').addEventListener('click', fecharEdicao);
+  $('eCancelar').addEventListener('click', fecharEdicao);
+  $('eSalvar').addEventListener('click', function () {
+    var g = gastos.find(function (x) { return x.id === editandoId; });
+    if (!g) return fecharEdicao();
+    var v = parseFloat($('eValor').value.replace(/\./g, '').replace(',', '.'));
+    if (!(v > 0)) { $('eValor').focus(); return; }
+    var antes = Object.assign({}, g);
+    g.valor = Math.round(v * 100) / 100;
+    g.descricao = $('eDesc').value.trim() || g.categoria;
+    if ($('eCat').value !== g.categoria) aprendido[chaveDesc(g.descricao)] = $('eCat').value; // lembra para a próxima vez
+    g.categoria = $('eCat').value;
+    if ($('eData').value && $('eData').value !== diaLocal(g.data)) {
+      var p = $('eData').value.split('-'), d = new Date(g.data);
+      d.setFullYear(+p[0], +p[1] - 1, +p[2]);
+      g.data = d.toISOString();
+    }
+    salvarTudo(); desenhar(); fecharEdicao();
+    avisar('Corrigido.', function () { Object.assign(g, antes); salvarTudo(); desenhar(); });
+  });
+  $('eApagar').addEventListener('click', function () {
+    var idx = gastos.findIndex(function (x) { return x.id === editandoId; });
+    if (idx < 0) return fecharEdicao();
+    var removido = gastos.splice(idx, 1)[0];
+    salvarTudo(); desenhar(); fecharEdicao();
+    avisar('Apagado: ' + removido.descricao + ' · ' + reais(removido.valor), function () {
+      gastos.splice(idx, 0, removido); salvarTudo(); desenhar();
+    });
+  });
+
+  // ---------- exportar ----------
+  $('exportar').addEventListener('click', function () {
+    if (!gastos.length) { avisar('Ainda não há gastos para exportar.', null); return; }
+    var linhas = [['Data', 'Descrição', 'Categoria', 'Valor', 'Frase original']];
+    gastos.slice().sort(function (a, b) { return a.data.localeCompare(b.data); }).forEach(function (g) {
+      linhas.push([diaLocal(g.data), g.descricao, g.categoria, g.valor.toFixed(2).replace('.', ','), g.frase || '']);
+    });
+    var csv = '﻿' + linhas.map(function (l) {
+      return l.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(';');
+    }).join('\r\n');
+    var nome = 'gastos-' + diaLocal(new Date().toISOString()) + '.csv';
+    var arquivo = new File([csv], nome, { type: 'text/csv' });
+    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+      navigator.share({ files: [arquivo], title: 'Meus gastos' }).catch(function () {});
+    } else {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(arquivo); a.download = nome;
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+  });
+
+  desenhar();
+})();
+</script>
+</body>
+</html>
