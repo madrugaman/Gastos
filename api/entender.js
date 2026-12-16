@@ -32,7 +32,13 @@ Evento ativo agora: ${ativo ? '"' + ativo + '"' : 'nenhum'}.
 
 Para cada gasto, descubra:
 - moeda: a moeda em que a pessoa falou o valor: BRL para reais (padrão quando não disser), EUR para euros, USD para dólares, e assim por diante (${MOEDAS.join(', ')}).
-- valor: o número na moeda falada (com até 2 casas), sem converter. O app converte para reais pela cotação do dia. "58 e 90", "cinquenta e oito e noventa" ou "58,90" = 58.90. "uns 30" = 30. "dez conto" = 10.
+- valor: o número na moeda falada (com até 2 casas), sem converter. O app converte para reais pela cotação do dia.
+  Como as pessoas falam valores com centavos (todos são UM valor só):
+  "58 e 90" = 58.90; "25 e 63 euros" = 25.63 euros; "cinquenta e oito e noventa" = 58.90;
+  "25 ponto 63", "25. 63", "25 vírgula 63", "25,63" = 25.63; "35 reais e 50 centavos" = 35.50; "uns 30" = 30; "dez conto" = 10.
+  Um número seguido de "e" e de outro número de 1 ou 2 dígitos, sem um item diferente entre eles, é sempre UM valor com centavos.
+  Só são DOIS gastos quando há dois itens diferentes ("20 no café e 15 no uber").
+  A moeda dita no fim vale para o valor inteiro ("25 e 63 euros" é tudo em euros).
 - categoria: uma de ${CATEGORIAS.join(', ')}.
 - descricao: 1 a 4 palavras em português, com a primeira letra maiúscula (ex.: "Almoço", "Hotel em Berlim").
 - data no formato AAAA-MM-DD. Sem data falada, use hoje. "ontem" = um dia antes. "dia 3" = o dia 3 mais recente que não esteja no futuro. Nunca use data futura.

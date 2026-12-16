@@ -81,6 +81,23 @@
   #pEvento .sub { color: var(--suave); font-size: 14px; margin-bottom: 12px; }
   #pEvento .bloco { max-height: 38vh; overflow: auto; margin-bottom: 6px; }
 
+  .modo { display: flex; justify-content: center; gap: 6px; margin: 0 0 14px; }
+  .modo button { border: 1px solid var(--linha); background: var(--cartao); color: var(--suave); border-radius: 999px; padding: 7px 14px; font-size: 14px; }
+  .modo button.on { background: var(--verde); border-color: var(--verde); color: #fff; font-weight: 600; }
+  #confirma { display: none; background: var(--cartao); border: 2px solid var(--verde); border-radius: 16px; padding: 14px; margin: 0 0 14px; }
+  #confirma.on { display: block; }
+  #confirma .titulo { font-size: 14px; color: var(--suave); margin-bottom: 6px; }
+  #confirma .item { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--linha); }
+  #confirma .item:last-of-type { border-bottom: 0; }
+  #confirma .item .info { min-width: 0; }
+  #confirma .item .d { font-size: 16px; }
+  #confirma .item .c { font-size: 13px; color: var(--suave); }
+  #confirma .item .v { font-weight: 700; white-space: nowrap; text-align: right; }
+  #confirma .item .v small { display: block; font-weight: 400; color: var(--suave); font-size: 12px; }
+  #confirma .dicaC { font-size: 13px; color: var(--suave); margin: 8px 0 10px; }
+  #confirma .acoes { display: flex; gap: 8px; }
+  #confirma .acoes .btn { flex: 1; height: 46px; }
+
   /* painel de edição */
   #fundo { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; z-index: 30; }
   #painel { position: fixed; left: 0; right: 0; bottom: 0; max-width: 520px; margin: 0 auto; background: var(--cartao);
@@ -116,6 +133,21 @@
     </button>
     <div id="dica">Toque e fale, por exemplo:<br>“gastei 35 reais no almoço”</div>
   </section>
+
+  <div class="modo" role="group" aria-label="Modo de anotar">
+    <button type="button" id="modoTurbo">⚡ Turbo</button>
+    <button type="button" id="modoRevisar">👀 Revisar antes</button>
+  </div>
+
+  <div id="confirma">
+    <div class="titulo">Confere antes de guardar:</div>
+    <div id="confItens"></div>
+    <div class="dicaC">Algo errado? Toque no microfone e fale a correção, por exemplo “foram 25 e 63 euros”.</div>
+    <div class="acoes">
+      <button class="btn sec" id="confCancelar" type="button">Cancelar</button>
+      <button class="btn" id="confGuardar" type="button">Guardar</button>
+    </div>
+  </div>
 
   <form class="digitar" id="form" autocomplete="off">
     <input id="frase" type="text" enterkeyhint="done" placeholder="Ou digite aqui…" aria-label="Digite o gasto">
@@ -214,6 +246,56 @@
   function novoId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
   function diaLocal(iso) { var d = new Date(iso); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 
+  // ---------- modo turbo / revisar ----------
+  var CHAVE_MODO = 'gastos.modo.v1';
+  var modo = localStorage.getItem(CHAVE_MODO) || 'turbo';
+  var pendente = null; // { itens, falado, resposta, resumo }
+  function pintarModo() {
+    $('modoTurbo').classList.toggle('on', modo === 'turbo');
+    $('modoRevisar').classList.toggle('on', modo === 'revisar');
+  }
+  function mudarModo(m) {
+    modo = m; localStorage.setItem(CHAVE_MODO, m); pintarModo();
+    avisar(m === 'turbo' ? 'Modo Turbo: fala e já guarda.' : 'Modo Revisar: você confere antes de guardar.', null);
+  }
+  $('modoTurbo').addEventListener('click', function () { mudarModo('turbo'); });
+  $('modoRevisar').addEventListener('click', function () { mudarModo('revisar'); });
+  pintarModo();
+
+  function fmtDia(iso) { var p = diaLocal(iso).split('-'); return p[2] + '/' + p[1]; }
+  function resumoTexto(itens) {
+    return itens.map(function (r) {
+      var ev = r.evento && eventoPorId(r.evento);
+      return r.descricao + ' ' + reais(r.valor) + (original(r) ? ' (' + original(r) + ')' : '') + ' em ' + fmtDia(r.data) + ', ' + r.categoria + (ev ? ', ' + ev.nome : '');
+    }).join('; ');
+  }
+  function mostrarConfirmacao(itens, falado, resposta) {
+    pendente = { itens: itens, falado: falado, resposta: resposta };
+    var box = $('confItens'); box.innerHTML = '';
+    itens.forEach(function (r) {
+      var ev = r.evento && eventoPorId(r.evento);
+      var d = document.createElement('div'); d.className = 'item';
+      d.innerHTML = '<div class="info"><div class="d"></div><div class="c"></div></div><div class="v"></div>';
+      d.querySelector('.d').textContent = r.descricao;
+      d.querySelector('.c').textContent = fmtDia(r.data) + ' · ' + r.categoria + (ev ? ' · ' + ev.nome : '');
+      d.querySelector('.v').textContent = reais(r.valor);
+      if (original(r)) { var sm = document.createElement('small'); sm.textContent = original(r); d.querySelector('.v').appendChild(sm); }
+      box.appendChild(d);
+    });
+    $('confirma').classList.add('on');
+    $('frase').value = '';
+    dica('Ouvi “' + falado + '”.');
+  }
+  function fecharConfirmacao() { pendente = null; $('confirma').classList.remove('on'); }
+  $('confGuardar').addEventListener('click', function () {
+    if (!pendente) return;
+    var p = pendente; fecharConfirmacao(); historico = [];
+    guardar(p.itens, p.falado, p.resposta);
+  });
+  $('confCancelar').addEventListener('click', function () {
+    fecharConfirmacao(); historico = []; dica('Cancelado, nada foi guardado.');
+  });
+
   // ---------- registrar ----------
   // ---------- registrar ----------
   var CHAVE_CODIGO = 'gastos.codigo.v1';
@@ -295,6 +377,12 @@
     frase = (frase || '').trim();
     if (!frase || ocupado) return;
     ocupado = true;
+    if (pendente) {   // correção falada de algo que ainda não foi guardado
+      historico = [{ papel: 'usuario', texto: pendente.falado },
+                   { papel: 'app', texto: 'Entendi: ' + resumoTexto(pendente.itens) + '. Está certo? Se não, me diga a correção.' }];
+      frase = 'Correção: ' + frase;
+      fecharConfirmacao();
+    }
     dica('Entendendo…');
     perguntarIA(frase).then(function (r) {
       var falado = historico.filter(function (h) { return h.papel === 'usuario'; }).map(function (h) { return h.texto; }).concat([frase]).join(' … ');
@@ -304,11 +392,14 @@
       }
       if ((r.acao === 'registrar' || r.acao === 'criar_evento') && r.gastos && r.gastos.length) {
         historico = [];
-        guardar(r.gastos.map(function (g) {
+        var itens = r.gastos.map(function (g) {
           var ev = g.evento ? obterEvento(g.evento) : null;
           return { valor: g.valor, categoria: g.categoria, descricao: g.descricao, data: dataDeDia(g.data), evento: ev ? ev.id : '',
                    moeda: g.moeda && g.moeda !== 'BRL' ? g.moeda : '', valor_original: g.valor_original, cotacao: g.cotacao };
-        }), falado, r.resposta);
+        });
+        falado = falado.replace(/(^|… )Correção: /g, '$1');
+        if (modo === 'revisar') { salvarTudo(); mostrarConfirmacao(itens, falado, r.resposta); }
+        else guardar(itens, falado, r.resposta);
       } else if (r.acao === 'criar_evento') {
         historico = []; $('frase').value = '';
         salvarTudo(); desenhar();
@@ -336,6 +427,7 @@
       }
     }).catch(function (e) {
       historico = [];
+      if (/^Correção: /.test(frase)) { dica(((e && e.motivo) || 'A IA não respondeu.') + ' Fale o gasto inteiro de novo.', true); return; }
       registrarComRegras(frase, e && e.motivo);
     }).then(function () { ocupado = false; });
   }
