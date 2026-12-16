@@ -5,35 +5,80 @@ import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 
+export const MOEDAS = ['BRL', 'EUR', 'USD', 'GBP', 'CHF', 'ARS', 'CLP', 'UYU', 'MXN', 'CAD', 'AUD', 'JPY'];
 export const CATEGORIAS = ['Alimentação', 'Mercado', 'Transporte', 'Casa', 'Saúde', 'Lazer', 'Compras', 'Educação', 'Cuidados pessoais', 'Outros'];
 
 const Resposta = z.object({
-  acao: z.enum(['registrar', 'perguntar', 'nada']),
+  acao: z.enum(['registrar', 'perguntar', 'nada', 'criar_evento', 'encerrar_evento', 'total_evento']),
   gastos: z.array(z.object({
     valor: z.number(),
     categoria: z.enum(CATEGORIAS),
     descricao: z.string(),
-    dias_atras: z.number().int(),
+    data: z.string(),
+    evento: z.string(),
+    moeda: z.enum(MOEDAS),
   })),
+  evento: z.string(),
   resposta: z.string(),
 });
 
-const SISTEMA = `Você é o assistente de um app brasileiro de anotar gastos por voz.
+function montarSistema(hoje, eventos, ativo) {
+  return `Você é o assistente de um app brasileiro de anotar gastos por voz.
 O texto do usuário vem do reconhecimento de voz do iPhone e pode ter erros, palavras repetidas ou números escritos por extenso.
 
-Sua tarefa: descobrir os gastos que a pessoa quer anotar.
-- valor em reais (número com até 2 casas). "58 e 90", "cinquenta e oito e noventa" ou "58,90" = 58.90. "uns 30" = 30. "dez conto" = 10.
+Hoje é ${hoje} (ano-mês-dia).
+Eventos que já existem (viagens, festas etc.): ${eventos.length ? eventos.map(e => '"' + e + '"').join(', ') : 'nenhum'}.
+Evento ativo agora: ${ativo ? '"' + ativo + '"' : 'nenhum'}.
+
+Para cada gasto, descubra:
+- moeda: a moeda em que a pessoa falou o valor: BRL para reais (padrão quando não disser), EUR para euros, USD para dólares, e assim por diante (${MOEDAS.join(', ')}).
+- valor: o número na moeda falada (com até 2 casas), sem converter. O app converte para reais pela cotação do dia. "58 e 90", "cinquenta e oito e noventa" ou "58,90" = 58.90. "uns 30" = 30. "dez conto" = 10.
 - categoria: uma de ${CATEGORIAS.join(', ')}.
-- descricao: 1 a 4 palavras em português, com a primeira letra maiúscula (ex.: "Almoço", "Uber para o trabalho").
-- dias_atras: 0 para hoje, 1 para ontem, 2 para anteontem, e assim por diante.
-- Uma frase pode ter vários gastos ("20 no café e 15 no uber").
+- descricao: 1 a 4 palavras em português, com a primeira letra maiúscula (ex.: "Almoço", "Hotel em Berlim").
+- data no formato AAAA-MM-DD. Sem data falada, use hoje. "ontem" = um dia antes. "dia 3" = o dia 3 mais recente que não esteja no futuro. Nunca use data futura.
+- evento: o nome exato de um evento existente quando a pessoa disser que o gasto é dele ("na viagem", "no casamento"), ou o nome de um evento novo se ela citar um que ainda não existe. Se ela não falar de evento e houver evento ativo, use o evento ativo. Senão, "".
+Uma frase pode ter vários gastos ("20 no café e 15 no uber").
 
 Escolha a acao:
 - "registrar": quando todo gasto tem valor. Se a categoria não estiver clara, use a mais provável ou "Outros"; não pergunte só por isso.
+- "criar_evento": a pessoa quer começar ou criar uma viagem ou evento ("vou viajar pra Alemanha, cria a viagem"). Ponha em "evento" um nome curto (ex.: "Viagem Alemanha"). Se a frase também tiver gastos, ponha-os em "gastos" com esse evento.
+- "encerrar_evento": a pessoa diz que o evento ativo acabou ("voltei da viagem", "terminou a festa"). Ponha o nome em "evento".
+- "total_evento": a pessoa pergunta quanto gastou num evento. Ponha em "evento" o nome exato do evento existente mais parecido. O app calcula o total; em "resposta" diga só algo curto como "Aqui está o resumo da viagem."
 - "perguntar": quando falta o valor ou não dá para entender. Faça uma pergunta curta em "resposta" e deixe "gastos" vazio.
-- "nada": quando a frase não é um gasto (ex.: "oi", "obrigado"). Responda curto em "resposta".
+- "nada": quando a frase não é nenhum desses casos (ex.: "oi"). Responda curto em "resposta".
+Quando a acao não usar um campo, deixe "gastos" vazio e "evento" como "".
 
-"resposta" é uma frase curta e simpática em português do Brasil, que o app mostra na tela. Ao registrar, confirme o que anotou, por exemplo "Anotei R$ 35,00 de almoço."`;
+"resposta" é uma frase curta e simpática em português do Brasil, que o app mostra na tela. Ao registrar, confirme o que anotou, por exemplo "Anotei R$ 35,00 de almoço na Viagem Alemanha."`;
+}
+
+// Cotação de um dia pelo Frankfurter (grátis, sem chave). Guarda em memória para não repetir.
+const cotacoes = new Map();
+async function cotacao(moeda, data) {
+  const chave = moeda + data;
+  if (cotacoes.has(chave)) return cotacoes.get(chave);
+  const tentativas = [
+    `https://api.frankfurter.dev/v1/${data}?base=${moeda}&symbols=BRL`,
+    `https://api.frankfurter.dev/v2/rates?date=${data}&base=${moeda}&quotes=BRL`,
+  ];
+  for (const url of tentativas) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      if (!r.ok) continue;
+      const j = await r.json();
+      const achar = (o) => {
+        if (!o || typeof o !== 'object') return null;
+        if (o.rates && typeof o.rates.BRL === 'number') return o.rates.BRL;
+        if (Array.isArray(o)) { for (const x of o) { const v = achar(x); if (v) return v; } return null; }
+        if ((o.quote === 'BRL' || o.symbol === 'BRL') && typeof o.rate === 'number') return o.rate;
+        if (o.data) return achar(o.data);
+        return null;
+      };
+      const taxa = achar(j);
+      if (taxa > 0) { cotacoes.set(chave, taxa); return taxa; }
+    } catch (e) { /* tenta a próxima */ }
+  }
+  return null;
+}
 
 let cliente = null;
 function obterCliente() {
@@ -59,6 +104,12 @@ export default async function handler(req, res) {
   const frase = String(corpo.frase || '').slice(0, 500).trim();
   if (!frase) return res.status(400).json({ erro: 'vazio' });
 
+  const hojeServidor = new Date().toISOString().slice(0, 10);
+  const hoje = /^\d{4}-\d{2}-\d{2}$/.test(corpo.hoje || '') ? corpo.hoje : hojeServidor;
+  const eventos = (Array.isArray(corpo.eventos) ? corpo.eventos : [])
+    .filter(e => typeof e === 'string').map(e => e.slice(0, 60)).slice(-30);
+  const ativo = typeof corpo.evento_ativo === 'string' ? corpo.evento_ativo.slice(0, 60) : '';
+
   // Conversa: as últimas trocas (quando o app fez uma pergunta e a pessoa respondeu).
   const historico = Array.isArray(corpo.historico) ? corpo.historico.slice(-6) : [];
   const messages = [];
@@ -78,7 +129,7 @@ export default async function handler(req, res) {
     const resposta = await obterCliente().messages.parse({
       model: 'claude-haiku-5-5',
       max_tokens: 2000,
-      system: SISTEMA,
+      system: montarSistema(hoje, eventos, ativo),
       output_config: { effort: 'low', format: zodOutputFormat(Resposta) },
       messages,
     });
@@ -88,8 +139,28 @@ export default async function handler(req, res) {
     const saida = resposta.parsed_output;
     // Só aceita gastos com valor positivo e razoável.
     saida.gastos = saida.gastos.filter(g => g.valor > 0 && g.valor < 1000000)
-      .map(g => ({ ...g, valor: Math.round(g.valor * 100) / 100, dias_atras: Math.max(0, Math.min(g.dias_atras, 60)) }));
+      .map(g => ({
+        ...g,
+        valor: Math.round(g.valor * 100) / 100,
+        data: /^\d{4}-\d{2}-\d{2}$/.test(g.data) && g.data <= hoje ? g.data : hoje,
+        evento: (g.evento || '').trim().slice(0, 60),
+      }));
+    saida.evento = (saida.evento || '').trim().slice(0, 60);
+    // Converte moeda estrangeira para reais pela cotação do dia do gasto.
+    for (const g of saida.gastos) {
+      if (g.moeda && g.moeda !== 'BRL') {
+        const taxa = await cotacao(g.moeda, g.data);
+        if (!taxa) {
+          return res.status(200).json({ acao: 'perguntar', gastos: [], evento: '',
+            resposta: `Não consegui a cotação do ${g.moeda} em ${g.data.split('-').reverse().join('/')}. Quanto foi em reais?` });
+        }
+        g.valor_original = g.valor;
+        g.cotacao = Math.round(taxa * 10000) / 10000;
+        g.valor = Math.round(g.valor * taxa * 100) / 100;
+      }
+    }
     if (saida.acao === 'registrar' && !saida.gastos.length) saida.acao = 'perguntar';
+    if (['criar_evento', 'encerrar_evento', 'total_evento'].includes(saida.acao) && !saida.evento) saida.acao = 'perguntar';
     return res.status(200).json(saida);
   } catch (e) {
     const detalhe = String((e && e.message) || e).slice(0, 300);

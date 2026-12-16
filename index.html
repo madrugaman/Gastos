@@ -69,11 +69,28 @@
   .rodape { margin-top: 28px; text-align: center; }
   .rodape button { background: none; border: 0; color: var(--verde); font-size: 15px; padding: 10px; }
 
+  #faixa { display: none; margin-top: 14px; background: var(--verde-claro); border-radius: 14px; padding: 12px 14px; align-items: center; gap: 10px; }
+  #faixa.on { display: flex; }
+  #faixa .txt { flex: 1; font-size: 14px; line-height: 1.35; }
+  #faixa .txt b { font-size: 15px; }
+  #faixa button { background: none; border: 0; color: var(--verde); font-weight: 700; font-size: 14px; padding: 6px; }
+  .evento-li .cat { font-size: 13px; }
+  #pEvento .linha { display: flex; justify-content: space-between; padding: 6px 0; font-size: 15px; border-bottom: 1px solid var(--linha); }
+  #pEvento .linha:last-child { border-bottom: 0; }
+  #pEvento .grande { font-size: 28px; font-weight: 700; margin: 4px 0 2px; }
+  #pEvento .sub { color: var(--suave); font-size: 14px; margin-bottom: 12px; }
+  #pEvento .bloco { max-height: 38vh; overflow: auto; margin-bottom: 6px; }
+
   /* painel de edição */
   #fundo { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; z-index: 30; }
   #painel { position: fixed; left: 0; right: 0; bottom: 0; max-width: 520px; margin: 0 auto; background: var(--cartao);
     border-radius: 20px 20px 0 0; padding: 20px 16px calc(env(safe-area-inset-bottom) + 20px); display: none; z-index: 31; }
-  #fundo.on, #painel.on { display: block; }
+  #fundo.on, #painel.on, #pEvento.on { display: block; }
+  #pEvento { position: fixed; left: 0; right: 0; bottom: 0; max-width: 520px; margin: 0 auto; background: var(--cartao);
+    border-radius: 20px 20px 0 0; padding: 20px 16px calc(env(safe-area-inset-bottom) + 20px); display: none; z-index: 31; }
+  #pEvento h3 { margin: 0; font-size: 18px; }
+  #pEvento .acoes { display: flex; gap: 8px; margin-top: 16px; }
+  #pEvento .acoes .btn { flex: 1; height: 48px; }
   #painel h3 { margin: 0 0 14px; font-size: 18px; }
   #painel label { display: block; font-size: 13px; color: var(--suave); margin: 12px 0 4px; }
   #painel input, #painel select { width: 100%; font-size: 17px; padding: 12px; border-radius: 12px; border: 1px solid var(--linha);
@@ -89,6 +106,7 @@
     <h1>Gastos</h1>
     <div class="total">Este mês: <b id="totalMes">R$ 0,00</b></div>
   </header>
+  <div id="faixa"><div class="txt" id="faixaTxt"></div><button id="faixaVer" type="button">Ver</button><button id="faixaFim" type="button">Encerrar</button></div>
 
   <section class="falar">
     <button id="mic" aria-label="Falar um gasto">
@@ -103,6 +121,11 @@
     <input id="frase" type="text" enterkeyhint="done" placeholder="Ou digite aqui…" aria-label="Digite o gasto">
     <button class="btn" type="submit">OK</button>
   </form>
+
+  <div id="secEventos" style="display:none">
+    <h2>Viagens e eventos</h2>
+    <ul id="listaEventos"></ul>
+  </div>
 
   <h2>Últimos gastos</h2>
   <div id="lista"></div>
@@ -126,10 +149,24 @@
     <select id="eCat"></select>
     <label for="eData">Dia</label>
     <input id="eData" type="date">
+    <label for="eEvento">Viagem ou evento</label>
+    <select id="eEvento"></select>
     <div class="acoes">
       <button class="btn perigo" id="eApagar" type="button">Apagar</button>
       <button class="btn sec" id="eCancelar" type="button">Cancelar</button>
       <button class="btn" id="eSalvar" type="button">Salvar</button>
+    </div>
+  </div>
+
+  <div id="pEvento" role="dialog" aria-modal="true">
+    <h3 id="pevNome"></h3>
+    <div class="grande" id="pevTotal"></div>
+    <div class="sub" id="pevSub"></div>
+    <div class="bloco" id="pevCats"></div>
+    <div class="acoes">
+      <button class="btn perigo" id="pevApagar" type="button">Apagar evento</button>
+      <button class="btn sec" id="pevAtivar" type="button"></button>
+      <button class="btn" id="pevFechar" type="button">Fechar</button>
     </div>
   </div>
 
@@ -138,14 +175,40 @@
 (function () {
   var CHAVE = 'gastos.v1', CHAVE_APRENDIDO = 'gastos.aprendido.v1';
   var $ = function (id) { return document.getElementById(id); };
+  var CHAVE_EVENTOS = 'gastos.eventos.v1', CHAVE_ATIVO = 'gastos.eventoAtivo.v1';
   var gastos = ler(CHAVE, []);
+  var eventos = ler(CHAVE_EVENTOS, []);
+  var ativoId = localStorage.getItem(CHAVE_ATIVO) || '';
   var aprendido = ler(CHAVE_APRENDIDO, {});
   var desfazer = null, timerAviso = null, editandoId = null, ultimosNovos = [];
 
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
   function ler(k, padrao) { try { return JSON.parse(localStorage.getItem(k)) || padrao; } catch (e) { return padrao; } }
-  function salvarTudo() { localStorage.setItem(CHAVE, JSON.stringify(gastos)); localStorage.setItem(CHAVE_APRENDIDO, JSON.stringify(aprendido)); }
+  function salvarTudo() {
+    localStorage.setItem(CHAVE, JSON.stringify(gastos));
+    localStorage.setItem(CHAVE_APRENDIDO, JSON.stringify(aprendido));
+    localStorage.setItem(CHAVE_EVENTOS, JSON.stringify(eventos));
+    if (ativoId) localStorage.setItem(CHAVE_ATIVO, ativoId); else localStorage.removeItem(CHAVE_ATIVO);
+  }
+  function eventoPorId(id) { return eventos.find(function (e) { return e.id === id; }); }
+  function eventoAtivo() { return ativoId ? eventoPorId(ativoId) : null; }
+  function acharEvento(nome) {
+    var k = chaveDesc(nome); if (!k) return null;
+    return eventos.find(function (e) { return chaveDesc(e.nome) === k; }) ||
+           eventos.find(function (e) { var n = chaveDesc(e.nome); return n.indexOf(k) >= 0 || k.indexOf(n) >= 0; }) || null;
+  }
+  function obterEvento(nome) {   // acha ou cria
+    var e = acharEvento(nome);
+    if (!e && nome && nome.trim()) { e = { id: novoId(), nome: nome.trim(), criado: new Date().toISOString() }; eventos.push(e); }
+    return e;
+  }
+  function gastosDoEvento(id) { return gastos.filter(function (g) { return g.evento === id; }); }
+  function original(g) {
+    if (!g.moeda || !g.valor_original) return '';
+    try { return g.valor_original.toLocaleString('pt-BR', { style: 'currency', currency: g.moeda }); } catch (e) { return g.moeda + ' ' + g.valor_original; }
+  }
+  function totalDe(lista) { return lista.reduce(function (s, g) { return s + g.valor; }, 0); }
   function reais(v) { return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
   function chaveDesc(d) { return (d || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim(); }
   function novoId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
@@ -162,13 +225,14 @@
     lista.forEach(function (r) {
       var lembrado = aprendido[chaveDesc(r.descricao)];
       if (lembrado) r.categoria = lembrado;
-      var g = { id: novoId(), valor: r.valor, categoria: r.categoria, descricao: r.descricao, data: r.data, frase: frase };
+      var g = { id: novoId(), valor: r.valor, categoria: r.categoria, descricao: r.descricao, data: r.data, frase: frase, evento: r.evento || '' };
+      if (r.moeda) { g.moeda = r.moeda; g.valor_original = r.valor_original; g.cotacao = r.cotacao; }
       gastos.unshift(g); ids.push(g.id);
     });
     ultimosNovos = ids;
     salvarTudo(); desenhar();
     $('frase').value = '';
-    var resumo = lista.map(function (r) { return reais(r.valor) + ' · ' + r.categoria; }).join(' + ');
+    var resumo = lista.map(function (r) { var ev = r.evento && eventoPorId(r.evento); return reais(r.valor) + (original(r) ? ' (' + original(r) + ')' : '') + ' · ' + r.categoria + (ev ? ' · ' + ev.nome : ''); }).join(' + ');
     if (textoResposta) dica(textoResposta); else dicaPadrao();
     avisar('Ouvi “' + frase.trim() + '” → ' + resumo, function () {
       gastos = gastos.filter(function (x) { return ids.indexOf(x.id) < 0; });
@@ -183,17 +247,26 @@
       $('frase').value = frase;
       return;
     }
+    r.evento = ativoId;
     guardar([r], frase, motivo ? motivo + ' Anotei com o modo simples.' : '');
   }
 
-  function dataDiasAtras(n) { var d = new Date(); d.setDate(d.getDate() - (n || 0)); return d.toISOString(); }
+  function dataDeDia(ymd) {
+    var agora = new Date();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd || '') || ymd === diaLocal(agora.toISOString())) return agora.toISOString();
+    var p = ymd.split('-'); return new Date(+p[0], +p[1] - 1, +p[2], 12, 0, 0).toISOString();
+  }
 
   function perguntarIA(frase, tentouCodigo) {
     var codigo = localStorage.getItem(CHAVE_CODIGO) || '';
     return fetch('api/entender', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-codigo': codigo },
-      body: JSON.stringify({ frase: frase, historico: historico })
+      body: JSON.stringify({
+        frase: frase, historico: historico, hoje: diaLocal(new Date().toISOString()),
+        eventos: eventos.map(function (e) { return e.nome; }),
+        evento_ativo: eventoAtivo() ? eventoAtivo().nome : ''
+      })
     }).then(function (resp) {
       if (resp.status === 401 && !tentouCodigo) {
         var novo = window.prompt('Digite o código do app (o que você colocou na Vercel):', '');
@@ -224,12 +297,33 @@
     ocupado = true;
     dica('Entendendo…');
     perguntarIA(frase).then(function (r) {
-      if (r.acao === 'registrar' && r.gastos && r.gastos.length) {
-        var falado = historico.filter(function (h) { return h.papel === 'usuario'; }).map(function (h) { return h.texto; }).concat([frase]).join(' … ');
+      var falado = historico.filter(function (h) { return h.papel === 'usuario'; }).map(function (h) { return h.texto; }).concat([frase]).join(' … ');
+      if (r.acao === 'criar_evento') {
+        var novoEv = obterEvento(r.evento);
+        ativoId = novoEv.id; salvarTudo();
+      }
+      if ((r.acao === 'registrar' || r.acao === 'criar_evento') && r.gastos && r.gastos.length) {
         historico = [];
         guardar(r.gastos.map(function (g) {
-          return { valor: g.valor, categoria: g.categoria, descricao: g.descricao, data: dataDiasAtras(g.dias_atras) };
+          var ev = g.evento ? obterEvento(g.evento) : null;
+          return { valor: g.valor, categoria: g.categoria, descricao: g.descricao, data: dataDeDia(g.data), evento: ev ? ev.id : '',
+                   moeda: g.moeda && g.moeda !== 'BRL' ? g.moeda : '', valor_original: g.valor_original, cotacao: g.cotacao };
         }), falado, r.resposta);
+      } else if (r.acao === 'criar_evento') {
+        historico = []; $('frase').value = '';
+        salvarTudo(); desenhar();
+        dica(r.resposta || ('Criei “' + eventoAtivo().nome + '”. Os próximos gastos vão para ele.'));
+      } else if (r.acao === 'encerrar_evento') {
+        historico = []; $('frase').value = '';
+        var evFim = acharEvento(r.evento) || eventoAtivo();
+        if (evFim && evFim.id === ativoId) ativoId = '';
+        salvarTudo(); desenhar();
+        dica(evFim ? 'Encerrei “' + evFim.nome + '”: ' + reais(totalDe(gastosDoEvento(evFim.id))) + ' no total.' : (r.resposta || 'Não achei esse evento.'));
+      } else if (r.acao === 'total_evento') {
+        historico = []; $('frase').value = '';
+        var evTot = acharEvento(r.evento);
+        if (evTot) { dica(evTot.nome + ': ' + reais(totalDe(gastosDoEvento(evTot.id))) + '.'); abrirEvento(evTot.id); }
+        else dica('Não achei o evento “' + r.evento + '”.', true);
       } else if (r.acao === 'perguntar') {
         historico.push({ papel: 'usuario', texto: frase }, { papel: 'app', texto: r.resposta });
         historico = historico.slice(-6);
@@ -314,6 +408,28 @@
                       .reduce(function (s, g) { return s + g.valor; }, 0);
     $('totalMes').textContent = reais(total);
 
+    var at = eventoAtivo();
+    $('faixa').classList.toggle('on', !!at);
+    if (at) {
+      $('faixaTxt').innerHTML = '';
+      var bb = document.createElement('b'); bb.textContent = at.nome + ' · ' + reais(totalDe(gastosDoEvento(at.id)));
+      $('faixaTxt').appendChild(bb);
+      $('faixaTxt').appendChild(document.createElement('br'));
+      $('faixaTxt').appendChild(document.createTextNode('Os gastos novos vão para este evento.'));
+    }
+    var le = $('listaEventos'); le.innerHTML = '';
+    $('secEventos').style.display = eventos.length ? '' : 'none';
+    eventos.slice().reverse().forEach(function (e) {
+      var gs = gastosDoEvento(e.id);
+      var li = document.createElement('li'); li.className = 'evento-li';
+      li.innerHTML = '<div class="info"><div class="desc"></div><div class="cat"></div></div><div class="val"></div>';
+      li.querySelector('.desc').textContent = e.nome;
+      li.querySelector('.cat').textContent = gs.length + (gs.length === 1 ? ' gasto' : ' gastos') + (e.id === ativoId ? ' · ativo agora' : '');
+      li.querySelector('.val').textContent = reais(totalDe(gs));
+      li.addEventListener('click', function () { abrirEvento(e.id); });
+      le.appendChild(li);
+    });
+
     var lista = $('lista');
     lista.innerHTML = '';
     if (!gastos.length) {
@@ -341,7 +457,8 @@
       if (ultimosNovos.indexOf(g.id) >= 0) li.className = 'novo';
       li.innerHTML = '<div class="info"><div class="desc"></div><div class="cat"></div></div><div class="val"></div>';
       li.querySelector('.desc').textContent = g.descricao;
-      li.querySelector('.cat').textContent = g.categoria;
+      var evG = g.evento && eventoPorId(g.evento);
+      li.querySelector('.cat').textContent = g.categoria + (evG ? ' · ' + evG.nome : '') + (original(g) ? ' · ' + original(g) : '');
       li.querySelector('.val').textContent = reais(g.valor);
       li.addEventListener('click', function () { abrirEdicao(g.id); });
       ul.appendChild(li);
@@ -373,14 +490,72 @@
     var g = gastos.find(function (x) { return x.id === id; });
     if (!g) return;
     editandoId = id;
-    $('eFrase').textContent = g.frase ? 'Você disse: “' + g.frase + '”' : '';
+    $('eFrase').textContent = (g.frase ? 'Você disse: “' + g.frase + '”' : '') +
+      (original(g) ? ' · Original: ' + original(g) + ' (cotação ' + String(g.cotacao).replace('.', ',') + ')' : '');
     $('eValor').value = g.valor.toFixed(2).replace('.', ',');
     $('eDesc').value = g.descricao;
     $('eCat').value = g.categoria;
     $('eData').value = diaLocal(g.data);
+    var se = $('eEvento'); se.innerHTML = '';
+    [{ id: '', nome: 'Nenhum' }].concat(eventos).forEach(function (e) {
+      var o = document.createElement('option'); o.value = e.id; o.textContent = e.nome; se.appendChild(o);
+    });
+    se.value = g.evento && eventoPorId(g.evento) ? g.evento : '';
     $('fundo').classList.add('on'); $('painel').classList.add('on');
   }
-  function fecharEdicao() { editandoId = null; $('fundo').classList.remove('on'); $('painel').classList.remove('on'); }
+  function fecharEdicao() { editandoId = null; $('fundo').classList.remove('on'); $('painel').classList.remove('on'); $('pEvento').classList.remove('on'); }
+
+  // ---------- resumo do evento ----------
+  var eventoAberto = null;
+  function abrirEvento(id) {
+    var e = eventoPorId(id); if (!e) return;
+    eventoAberto = id;
+    var gs = gastosDoEvento(id);
+    $('pevNome').textContent = e.nome;
+    $('pevTotal').textContent = reais(totalDe(gs));
+    var dias = gs.map(function (g) { return diaLocal(g.data); }).sort();
+    var fmt = function (d) { var p = d.split('-'); return p[2] + '/' + p[1]; };
+    $('pevSub').textContent = gs.length + (gs.length === 1 ? ' gasto' : ' gastos') +
+      (dias.length ? ' · de ' + fmt(dias[0]) + ' a ' + fmt(dias[dias.length - 1]) : '') + (id === ativoId ? ' · ativo agora' : '');
+    var porCat = {};
+    gs.forEach(function (g) { porCat[g.categoria] = (porCat[g.categoria] || 0) + g.valor; });
+    var cats = $('pevCats'); cats.innerHTML = '';
+    Object.keys(porCat).sort(function (a, b) { return porCat[b] - porCat[a]; }).forEach(function (c) {
+      var d = document.createElement('div'); d.className = 'linha';
+      var a = document.createElement('span'); a.textContent = c;
+      var b = document.createElement('b'); b.textContent = reais(porCat[c]);
+      d.appendChild(a); d.appendChild(b); cats.appendChild(d);
+    });
+    if (!gs.length) cats.innerHTML = '<div class="sub">Nenhum gasto ainda.</div>';
+    $('pevAtivar').textContent = id === ativoId ? 'Encerrar' : 'Ativar';
+    $('fundo').classList.add('on'); $('pEvento').classList.add('on');
+  }
+  $('pevFechar').addEventListener('click', fecharEdicao);
+  $('pevAtivar').addEventListener('click', function () {
+    ativoId = ativoId === eventoAberto ? '' : eventoAberto;
+    salvarTudo(); desenhar(); abrirEvento(eventoAberto);
+  });
+  var apagarArmado = false;
+  $('pevApagar').addEventListener('click', function () {
+    if (!apagarArmado) { apagarArmado = true; $('pevApagar').textContent = 'Toque de novo'; setTimeout(function () { apagarArmado = false; $('pevApagar').textContent = 'Apagar evento'; }, 3000); return; }
+    apagarArmado = false; $('pevApagar').textContent = 'Apagar evento';
+    var e = eventoPorId(eventoAberto), idx = eventos.indexOf(e);
+    var ligados = gastosDoEvento(e.id);
+    eventos.splice(idx, 1);
+    ligados.forEach(function (g) { g.evento = ''; });
+    var eraAtivo = ativoId === e.id; if (eraAtivo) ativoId = '';
+    salvarTudo(); desenhar(); fecharEdicao();
+    avisar('Evento apagado. Os gastos continuam na lista.', function () {
+      eventos.splice(idx, 0, e); ligados.forEach(function (g) { g.evento = e.id; }); if (eraAtivo) ativoId = e.id;
+      salvarTudo(); desenhar();
+    });
+  });
+  $('faixaVer').addEventListener('click', function () { if (ativoId) abrirEvento(ativoId); });
+  $('faixaFim').addEventListener('click', function () {
+    var e = eventoAtivo(); if (!e) return;
+    ativoId = ''; salvarTudo(); desenhar();
+    avisar('Encerrei “' + e.nome + '”: ' + reais(totalDe(gastosDoEvento(e.id))), function () { ativoId = e.id; salvarTudo(); desenhar(); });
+  });
   $('fundo').addEventListener('click', fecharEdicao);
   $('eCancelar').addEventListener('click', fecharEdicao);
   $('eSalvar').addEventListener('click', function () {
@@ -393,6 +568,7 @@
     g.descricao = $('eDesc').value.trim() || g.categoria;
     if ($('eCat').value !== g.categoria) aprendido[chaveDesc(g.descricao)] = $('eCat').value; // lembra para a próxima vez
     g.categoria = $('eCat').value;
+    g.evento = $('eEvento').value;
     if ($('eData').value && $('eData').value !== diaLocal(g.data)) {
       var p = $('eData').value.split('-'), d = new Date(g.data);
       d.setFullYear(+p[0], +p[1] - 1, +p[2]);
@@ -421,9 +597,9 @@
   // ---------- exportar ----------
   $('exportar').addEventListener('click', function () {
     if (!gastos.length) { avisar('Ainda não há gastos para exportar.', null); return; }
-    var linhas = [['Data', 'Descrição', 'Categoria', 'Valor', 'Frase original']];
+    var linhas = [['Data', 'Descrição', 'Categoria', 'Valor', 'Evento', 'Valor original', 'Frase original']];
     gastos.slice().sort(function (a, b) { return a.data.localeCompare(b.data); }).forEach(function (g) {
-      linhas.push([diaLocal(g.data), g.descricao, g.categoria, g.valor.toFixed(2).replace('.', ','), g.frase || '']);
+      linhas.push([diaLocal(g.data), g.descricao, g.categoria, g.valor.toFixed(2).replace('.', ','), (g.evento && eventoPorId(g.evento) ? eventoPorId(g.evento).nome : ''), original(g), g.frase || '']);
     });
     var csv = '﻿' + linhas.map(function (l) {
       return l.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(';');
