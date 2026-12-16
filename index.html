@@ -411,6 +411,9 @@
         if (evFim && evFim.id === ativoId) ativoId = '';
         salvarTudo(); desenhar();
         dica(evFim ? 'Encerrei “' + evFim.nome + '”: ' + reais(totalDe(gastosDoEvento(evFim.id))) + ' no total.' : (r.resposta || 'Não achei esse evento.'));
+      } else if (r.acao === 'consultar' && r.consulta) {
+        historico = []; $('frase').value = '';
+        responderConsulta(r.consulta);
       } else if (r.acao === 'total_evento') {
         historico = []; $('frase').value = '';
         var evTot = acharEvento(r.evento);
@@ -622,9 +625,68 @@
     });
     if (!gs.length) cats.innerHTML = '<div class="sub">Nenhum gasto ainda.</div>';
     $('pevAtivar').textContent = id === ativoId ? 'Encerrar' : 'Ativar';
+    $('pevAtivar').style.display = ''; $('pevApagar').style.display = '';
     $('fundo').classList.add('on'); $('pEvento').classList.add('on');
   }
   $('pevFechar').addEventListener('click', fecharEdicao);
+
+  // ---------- perguntas sobre os gastos (as contas são feitas aqui, no aparelho) ----------
+  function filtrar(c, inicio, fim) {
+    var busca = chaveDesc(c.busca), ev = c.evento ? acharEvento(c.evento) : null;
+    return gastos.filter(function (g) {
+      var d = diaLocal(g.data);
+      if (d < inicio || d > fim) return false;
+      if (c.categorias && c.categorias.length && c.categorias.indexOf(g.categoria) < 0) return false;
+      if (busca && chaveDesc(g.descricao + ' ' + (g.frase || '')).indexOf(busca) < 0) return false;
+      if (c.evento && (!ev || g.evento !== ev.id)) return false;
+      return true;
+    });
+  }
+  function porCategoria(lista) {
+    var m = {}; lista.forEach(function (g) { m[g.categoria] = (m[g.categoria] || 0) + g.valor; });
+    return Object.keys(m).sort(function (a, b) { return m[b] - m[a]; }).map(function (k) { return [k, m[k]]; });
+  }
+  function fmtCurta(ymd) { var p = ymd.split('-'); return p[2] + '/' + p[1]; }
+  function responderConsulta(c) {
+    var lista = filtrar(c, c.inicio, c.fim), total = totalDe(lista);
+    var periodo = fmtCurta(c.inicio) + ' a ' + fmtCurta(c.fim);
+    var texto, linhas;
+    if (!lista.length) {
+      texto = 'Não achei gastos para “' + c.titulo + '” (' + periodo + ').';
+      linhas = [];
+    } else if (c.tipo === 'maiores') {
+      var top = lista.slice().sort(function (a, b) { return b.valor - a.valor; }).slice(0, 5);
+      texto = 'Seu maior gasto foi ' + top[0].descricao + ': ' + reais(top[0].valor) + ' (' + fmtDia(top[0].data) + ').';
+      linhas = top.map(function (g) { return [g.descricao + ' · ' + fmtDia(g.data), g.valor]; });
+    } else if (c.tipo === 'comparar') {
+      var antes = totalDe(filtrar(c, c.comparar_inicio, c.comparar_fim));
+      var dif = total - antes;
+      texto = reais(total) + ' agora contra ' + reais(antes) + ' antes. ' +
+        (antes > 0 ? (dif >= 0 ? 'São ' + Math.round(dif / antes * 100) + '% a mais.' : 'São ' + Math.round(-dif / antes * 100) + '% a menos.') : '');
+      linhas = [['Agora (' + periodo + ')', total], ['Antes (' + fmtCurta(c.comparar_inicio) + ' a ' + fmtCurta(c.comparar_fim) + ')', antes]];
+    } else {
+      var cats = porCategoria(lista);
+      texto = c.tipo === 'por_categoria'
+        ? 'Onde você mais gastou: ' + cats[0][0] + ', ' + reais(cats[0][1]) + ' (' + Math.round(cats[0][1] / total * 100) + '% do total).'
+        : 'Você gastou ' + reais(total) + ' em ' + lista.length + (lista.length === 1 ? ' gasto' : ' gastos') + ' (' + c.titulo + ').';
+      linhas = cats;
+    }
+    dica(texto);
+    // painel com o detalhe
+    $('pevNome').textContent = c.titulo;
+    $('pevTotal').textContent = reais(total);
+    $('pevSub').textContent = lista.length + (lista.length === 1 ? ' gasto' : ' gastos') + ' · ' + periodo;
+    var box = $('pevCats'); box.innerHTML = '';
+    linhas.forEach(function (l) {
+      var d = document.createElement('div'); d.className = 'linha';
+      var a = document.createElement('span'); a.textContent = l[0];
+      var b = document.createElement('b'); b.textContent = reais(l[1]);
+      d.appendChild(a); d.appendChild(b); box.appendChild(d);
+    });
+    if (!linhas.length) box.innerHTML = '<div class="sub">Nada encontrado nesse período.</div>';
+    $('pevAtivar').style.display = 'none'; $('pevApagar').style.display = 'none';
+    $('fundo').classList.add('on'); $('pEvento').classList.add('on');
+  }
   $('pevAtivar').addEventListener('click', function () {
     ativoId = ativoId === eventoAberto ? '' : eventoAberto;
     salvarTudo(); desenhar(); abrirEvento(eventoAberto);

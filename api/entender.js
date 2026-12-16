@@ -9,7 +9,7 @@ export const MOEDAS = ['BRL', 'EUR', 'USD', 'GBP', 'CHF', 'ARS', 'CLP', 'UYU', '
 export const CATEGORIAS = ['Alimentação', 'Mercado', 'Transporte', 'Casa', 'Saúde', 'Lazer', 'Compras', 'Educação', 'Cuidados pessoais', 'Outros'];
 
 const Resposta = z.object({
-  acao: z.enum(['registrar', 'perguntar', 'nada', 'criar_evento', 'encerrar_evento', 'total_evento']),
+  acao: z.enum(['registrar', 'perguntar', 'nada', 'criar_evento', 'encerrar_evento', 'total_evento', 'consultar']),
   gastos: z.array(z.object({
     valor: z.number(),
     categoria: z.enum(CATEGORIAS),
@@ -19,6 +19,17 @@ const Resposta = z.object({
     moeda: z.enum(MOEDAS),
   })),
   evento: z.string(),
+  consulta: z.object({
+    titulo: z.string(),
+    inicio: z.string(),
+    fim: z.string(),
+    categorias: z.array(z.enum(CATEGORIAS)),
+    busca: z.string(),
+    evento: z.string(),
+    tipo: z.enum(['total', 'maiores', 'por_categoria', 'comparar']),
+    comparar_inicio: z.string(),
+    comparar_fim: z.string(),
+  }),
   resposta: z.string(),
 });
 
@@ -50,9 +61,17 @@ Escolha a acao:
 - "criar_evento": a pessoa quer começar ou criar uma viagem ou evento ("vou viajar pra Alemanha, cria a viagem"). Ponha em "evento" um nome curto (ex.: "Viagem Alemanha"). Se a frase também tiver gastos, ponha-os em "gastos" com esse evento.
 - "encerrar_evento": a pessoa diz que o evento ativo acabou ("voltei da viagem", "terminou a festa"). Ponha o nome em "evento".
 - "total_evento": a pessoa pergunta quanto gastou num evento. Ponha em "evento" o nome exato do evento existente mais parecido. O app calcula o total; em "resposta" diga só algo curto como "Aqui está o resumo da viagem."
+- "consultar": a pessoa faz uma PERGUNTA sobre os gastos dela ("quanto gastei com comida esse mês?", "qual meu maior gasto da semana?", "quanto foi de uber em novembro?", "gastei mais que no mês passado?"). Você NÃO sabe os gastos e NÃO faz contas: só preencha "consulta" e o app calcula.
+  consulta.titulo: título curto (ex.: "Alimentação em dezembro").
+  consulta.inicio e consulta.fim: período em AAAA-MM-DD, inclusive. "esse mês" = do dia 1 do mês atual até hoje. "semana" = últimos 7 dias. "mês passado" = o mês anterior inteiro. Sem período falado, use os últimos 30 dias.
+  consulta.categorias: as categorias perguntadas ("comida" = Alimentação e Mercado se não ficar claro; "transporte" = Transporte). Vazio = todas.
+  consulta.busca: uma palavra para procurar na descrição quando a pessoa cita algo específico ("uber", "ifood"). Senão "".
+  consulta.evento: nome exato de um evento existente se a pergunta for sobre ele. Senão "".
+  consulta.tipo: "maiores" para maior/maiores gastos; "por_categoria" para "em que eu mais gasto"/"onde gasto mais"; "comparar" para comparar dois períodos (ponha o segundo período em comparar_inicio e comparar_fim); senão "total".
+  Em "resposta" diga só algo curto como "Vou ver."
 - "perguntar": quando falta o valor ou não dá para entender. Faça uma pergunta curta em "resposta" e deixe "gastos" vazio.
 - "nada": quando a frase não é nenhum desses casos (ex.: "oi"). Responda curto em "resposta".
-Quando a acao não usar um campo, deixe "gastos" vazio e "evento" como "".
+Quando a acao não usar um campo, deixe "gastos" vazio, "evento" como "" e "consulta" com textos vazios, listas vazias e tipo "total".
 
 "resposta" é uma frase curta e simpática em português do Brasil, que o app mostra na tela. Ao registrar, confirme o que anotou, por exemplo "Anotei R$ 35,00 de almoço na Viagem Alemanha."`;
 }
@@ -166,6 +185,15 @@ export default async function handler(req, res) {
       }
     }
     if (saida.acao === 'registrar' && !saida.gastos.length) saida.acao = 'perguntar';
+    if (saida.acao === 'consultar') {
+      const c = saida.consulta, ok = d => /^\d{4}-\d{2}-\d{2}$/.test(d);
+      if (!ok(c.fim) || c.fim > hoje) c.fim = hoje;
+      if (!ok(c.inicio) || c.inicio > c.fim) { const d = new Date(c.fim + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 29); c.inicio = d.toISOString().slice(0, 10); }
+      if (c.tipo === 'comparar' && !(ok(c.comparar_inicio) && ok(c.comparar_fim))) c.tipo = 'total';
+      c.busca = (c.busca || '').trim().slice(0, 40);
+      c.evento = (c.evento || '').trim().slice(0, 60);
+      c.titulo = (c.titulo || 'Seus gastos').trim().slice(0, 60);
+    }
     if (['criar_evento', 'encerrar_evento', 'total_evento'].includes(saida.acao) && !saida.evento) saida.acao = 'perguntar';
     return res.status(200).json(saida);
   } catch (e) {
