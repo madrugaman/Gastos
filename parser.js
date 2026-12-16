@@ -50,7 +50,20 @@
         var prox = tokens[j] || '';
         var soArtigo = seq.length === 1 && (w === 'um' || w === 'uma') && !/^(real|reais|conto|contos|pila|centavo|centavos)$/.test(prox);
         if (!soArtigo) {
-          saida.push(String(palavrasParaNumero(seq)));
+          // "cinquenta e oito e noventa" = 58 e 90: um número novo começa quando o valor sobe
+          var grupos = [[]], ultimo = Infinity;
+          seq.forEach(function (w2) {
+            if (w2 === 'e') { grupos[grupos.length - 1].push(w2); return; }
+            var val = w2 === 'mil' ? Infinity : UNIDADES[w2];
+            if (w2 !== 'mil' && val >= ultimo && grupos[grupos.length - 1].length) {
+              var g = grupos[grupos.length - 1];
+              if (g[g.length - 1] === 'e') g.pop();
+              grupos.push([]);
+            }
+            grupos[grupos.length - 1].push(w2);
+            ultimo = w2 === 'mil' ? Infinity : val;
+          });
+          saida.push(grupos.map(palavrasParaNumero).join(' e '));
           i = j - 1;
           continue;
         }
@@ -63,7 +76,7 @@
   function acharValor(t) {
     // "35 reais e 50 centavos" / "35 e 50"
     var m = t.match(/(\d+)\s*(?:reais|real|conto|contos|pila)?\s*e\s*(\d{1,2})\s*(?:centavos?)?\b/);
-    if (m && /reais|real|centavo|conto|pila/.test(m[0])) {
+    if (m && (/reais|real|centavo|conto|pila/.test(m[0]) || m[2].length === 2)) {
       return { valor: parseInt(m[1], 10) + parseInt(m[2], 10) / 100, trecho: m[0] };
     }
     // "R$ 1.234,56" / "35,50" / "35.50" / "35"
