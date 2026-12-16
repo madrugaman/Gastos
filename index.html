@@ -108,7 +108,8 @@
   <div id="lista"></div>
 
   <div class="rodape">
-    <button id="exportar" type="button">Exportar planilha (cópia de segurança)</button>
+    <button id="exportar" type="button">Exportar planilha (cópia de segurança)</button><br>
+    <button id="trocarCodigo" type="button">Trocar código do app</button>
   </div>
 
   <div id="aviso" role="status"><span id="avisoTexto"></span><button id="avisoBotao" type="button">Desfazer</button></div>
@@ -408,6 +409,13 @@
     avisar('Apagado: ' + removido.descricao + ' · ' + reais(removido.valor), function () {
       gastos.splice(idx, 0, removido); salvarTudo(); desenhar();
     });
+  });
+
+  $('trocarCodigo').addEventListener('click', function () {
+    var novo = window.prompt('Digite o código do app (o que você colocou na Vercel):', '');
+    if (novo === null) return;
+    if (novo.trim()) localStorage.setItem(CHAVE_CODIGO, novo.trim()); else localStorage.removeItem(CHAVE_CODIGO);
+    avisar('Código guardado. Fale um gasto para testar.', null);
   });
 
   // ---------- exportar ----------
