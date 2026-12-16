@@ -1,0 +1,14 @@
+{
+  "name": "gastos",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "App de gastos por voz",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

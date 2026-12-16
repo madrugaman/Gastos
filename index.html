@@ -139,7 +139,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var gastos = ler(CHAVE, []);
   var aprendido = ler(CHAVE_APRENDIDO, {});
-  var desfazer = null, timerAviso = null, editandoId = null, ultimoNovo = null;
+  var desfazer = null, timerAviso = null, editandoId = null, ultimosNovos = [];
 
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
@@ -151,27 +151,86 @@
   function diaLocal(iso) { var d = new Date(iso); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 
   // ---------- registrar ----------
-  function registrar(frase) {
-    var r = Gastos.parseGasto(frase);
-    if (r.erro === 'vazio') return false;
-    if (r.erro) {
-      dica('Não achei o valor em “' + frase + '”. Tente: “gastei 35 reais no almoço”.', true);
-      $('frase').value = frase;
-      return false;
-    }
-    var lembrado = aprendido[chaveDesc(r.descricao)];
-    if (lembrado) r.categoria = lembrado;
-    var g = { id: novoId(), valor: r.valor, categoria: r.categoria, descricao: r.descricao, data: r.data, frase: frase };
-    gastos.unshift(g);
-    ultimoNovo = g.id;
+  // ---------- registrar ----------
+  var CHAVE_CODIGO = 'gastos.codigo.v1';
+  var historico = [];   // conversa em andamento quando o app fez uma pergunta
+  var ocupado = false;
+
+  function guardar(lista, frase, textoResposta) {
+    var ids = [];
+    lista.forEach(function (r) {
+      var lembrado = aprendido[chaveDesc(r.descricao)];
+      if (lembrado) r.categoria = lembrado;
+      var g = { id: novoId(), valor: r.valor, categoria: r.categoria, descricao: r.descricao, data: r.data, frase: frase };
+      gastos.unshift(g); ids.push(g.id);
+    });
+    ultimosNovos = ids;
     salvarTudo(); desenhar();
     $('frase').value = '';
-    dicaPadrao();
-    avisar('Ouvi “' + frase.trim() + '” → ' + reais(g.valor) + ' · ' + g.categoria, function () {
-      gastos = gastos.filter(function (x) { return x.id !== g.id; });
+    var resumo = lista.map(function (r) { return reais(r.valor) + ' · ' + r.categoria; }).join(' + ');
+    if (textoResposta) dica(textoResposta); else dicaPadrao();
+    avisar('Ouvi “' + frase.trim() + '” → ' + resumo, function () {
+      gastos = gastos.filter(function (x) { return ids.indexOf(x.id) < 0; });
       salvarTudo(); desenhar();
     });
-    return true;
+  }
+
+  function registrarComRegras(frase, motivo) {
+    var r = Gastos.parseGasto(frase);
+    if (r.erro) {
+      dica((motivo ? motivo + ' ' : '') + 'Não achei o valor em “' + frase + '”. Tente: “gastei 35 reais no almoço”.', true);
+      $('frase').value = frase;
+      return;
+    }
+    guardar([r], frase, motivo ? motivo + ' Anotei com o modo simples.' : '');
+  }
+
+  function dataDiasAtras(n) { var d = new Date(); d.setDate(d.getDate() - (n || 0)); return d.toISOString(); }
+
+  function perguntarIA(frase, tentouCodigo) {
+    var codigo = localStorage.getItem(CHAVE_CODIGO) || '';
+    return fetch('api/entender', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-codigo': codigo },
+      body: JSON.stringify({ frase: frase, historico: historico })
+    }).then(function (resp) {
+      if (resp.status === 401 && !tentouCodigo) {
+        var novo = window.prompt('Digite o código do app (o que você colocou na Vercel):', '');
+        if (novo) { localStorage.setItem(CHAVE_CODIGO, novo.trim()); return perguntarIA(frase, true); }
+        throw { motivo: 'Sem o código, a IA não funciona.' };
+      }
+      if (resp.status === 404) throw { motivo: '' };   // sem servidor de IA (ex.: GitHub Pages)
+      if (!resp.ok) throw { motivo: resp.status === 401 ? 'Código do app errado.' : 'A IA não respondeu agora.' };
+      return resp.json();
+    });
+  }
+
+  function registrar(frase) {
+    frase = (frase || '').trim();
+    if (!frase || ocupado) return;
+    ocupado = true;
+    dica('Entendendo…');
+    perguntarIA(frase).then(function (r) {
+      if (r.acao === 'registrar' && r.gastos && r.gastos.length) {
+        var falado = historico.filter(function (h) { return h.papel === 'usuario'; }).map(function (h) { return h.texto; }).concat([frase]).join(' … ');
+        historico = [];
+        guardar(r.gastos.map(function (g) {
+          return { valor: g.valor, categoria: g.categoria, descricao: g.descricao, data: dataDiasAtras(g.dias_atras) };
+        }), falado, r.resposta);
+      } else if (r.acao === 'perguntar') {
+        historico.push({ papel: 'usuario', texto: frase }, { papel: 'app', texto: r.resposta });
+        historico = historico.slice(-6);
+        $('frase').value = '';
+        dica(r.resposta + ' (toque no microfone para responder)');
+      } else {
+        historico = [];
+        $('frase').value = '';
+        dica(r.resposta || 'Ok.');
+      }
+    }).catch(function (e) {
+      historico = [];
+      registrarComRegras(frase, e && e.motivo);
+    }).then(function () { ocupado = false; });
   }
 
   $('form').addEventListener('submit', function (e) {
@@ -185,7 +244,9 @@
   var rec = null, ouvindo = false, textoFalado = '', jaRegistrou = false;
 
   function dica(t, erro) { $('dica').innerHTML = ''; $('dica').textContent = t; $('dica').classList.toggle('erro', !!erro); }
-  function dicaPadrao() { $('dica').classList.remove('erro'); $('dica').innerHTML = 'Toque e fale, por exemplo:<br>“gastei 35 reais no almoço”'; }
+  function dicaPadrao() {
+    if (historico.length) { dica(historico[historico.length - 1].texto + ' (toque no microfone para responder)'); return; }
+    $('dica').classList.remove('erro'); $('dica').innerHTML = 'Toque e fale, por exemplo:<br>“gastei 35 reais no almoço”'; }
   function dicaTeclado(motivo) {
     dica(motivo + ' Dica: toque no campo abaixo e use o microfone do teclado do iPhone.', true);
   }
@@ -264,7 +325,7 @@
         lista.appendChild(ul);
       }
       var li = document.createElement('li');
-      if (g.id === ultimoNovo) li.className = 'novo';
+      if (ultimosNovos.indexOf(g.id) >= 0) li.className = 'novo';
       li.innerHTML = '<div class="info"><div class="desc"></div><div class="cat"></div></div><div class="val"></div>';
       li.querySelector('.desc').textContent = g.descricao;
       li.querySelector('.cat').textContent = g.categoria;
@@ -272,7 +333,7 @@
       li.addEventListener('click', function () { abrirEdicao(g.id); });
       ul.appendChild(li);
     });
-    ultimoNovo = null;
+    ultimosNovos = [];
   }
 
   // ---------- aviso com desfazer ----------
