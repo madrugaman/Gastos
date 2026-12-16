@@ -166,6 +166,7 @@
   <div class="rodape">
     <button id="exportar" type="button">Exportar planilha (cópia de segurança)</button><br>
     <button id="trocarCodigo" type="button">Trocar código do app</button>
+    <div id="nuvem" style="font-size:13px;color:var(--suave);margin-top:6px"></div>
   </div>
 
   <div id="aviso" role="status"><span id="avisoTexto"></span><button id="avisoBotao" type="button">Desfazer</button></div>
@@ -218,12 +219,80 @@
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
   function ler(k, padrao) { try { return JSON.parse(localStorage.getItem(k)) || padrao; } catch (e) { return padrao; } }
-  function salvarTudo() {
+  // ---------- cópia na nuvem ----------
+  var CHAVE_APAGADOS = 'gastos.apagados.v1', CHAVE_FOTO = 'gastos.foto.v1';
+  var apagados = ler(CHAVE_APAGADOS, {});   // id -> quando foi apagado
+  var foto = ler(CHAVE_FOTO, null);          // como estava no último salvamento, para achar mudanças
+  function semMod(o) { var c = Object.assign({}, o); delete c.mod; return JSON.stringify(c); }
+  function tirarFoto() {
+    var f = {};
+    gastos.forEach(function (g) { f[g.id] = semMod(g); });
+    eventos.forEach(function (e) { f['e:' + e.id] = semMod(e); });
+    return f;
+  }
+  function marcarMudancas() {
+    var agora = Date.now();
+    if (!foto) { foto = tirarFoto(); return; }
+    var atuais = {};
+    gastos.forEach(function (g) { atuais[g.id] = 1; if (foto[g.id] !== semMod(g)) { g.mod = agora; delete apagados[g.id]; } });
+    eventos.forEach(function (e) { atuais['e:' + e.id] = 1; if (foto['e:' + e.id] !== semMod(e)) { e.mod = agora; delete apagados['e:' + e.id]; } });
+    Object.keys(foto).forEach(function (id) { if (!atuais[id]) apagados[id] = agora; });
+    foto = tirarFoto();
+  }
+  function juntarListas(a, b, prefixo, ap) {
+    var m = {};
+    a.concat(b).forEach(function (x) { var y = m[x.id]; if (!y || (x.mod || 0) > (y.mod || 0)) m[x.id] = x; });
+    return Object.keys(m).map(function (k) { return m[k]; })
+      .filter(function (x) { var t = ap[prefixo + x.id]; return !(t && t >= (x.mod || 0)); });
+  }
+  function juntar(remoto) {
+    if (!remoto) return;
+    Object.keys(remoto.apagados || {}).forEach(function (k) { apagados[k] = Math.max(apagados[k] || 0, remoto.apagados[k]); });
+    gastos = juntarListas(gastos, remoto.gastos || [], '', apagados);
+    eventos = juntarListas(eventos, remoto.eventos || [], 'e:', apagados);
+    Object.keys(remoto.aprendido || {}).forEach(function (k) { if (!aprendido[k]) aprendido[k] = remoto.aprendido[k]; });
+    if (ativoId && !eventoPorId(ativoId)) ativoId = '';
+  }
+  var nuvem = { estado: 'local', timer: null, rodando: false, denovo: false };
+  function statusNuvem(txt) { var el = $('nuvem'); if (el) el.textContent = txt; }
+  function sincronizar() {
+    var codigo = localStorage.getItem('gastos.codigo.v1');
+    if (!codigo || nuvem.estado === 'sem-banco') return;
+    if (nuvem.rodando) { nuvem.denovo = true; return; }
+    nuvem.rodando = true;
+    var h = { 'x-codigo': codigo };
+    fetch('api/dados', { headers: h }).then(function (r) {
+      if (r.status === 404 || r.status === 501) { nuvem.estado = 'sem-banco'; throw 'sem-banco'; }
+      if (!r.ok) throw 'erro';
+      return r.json();
+    }).then(function (j) {
+      juntar(j.dados);
+      gravarLocal(); desenhar();
+      return fetch('api/dados', { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, h),
+        body: JSON.stringify({ gastos: gastos, eventos: eventos, aprendido: aprendido, apagados: apagados }) });
+    }).then(function (r) {
+      if (!r.ok) throw 'erro';
+      nuvem.estado = 'ok';
+      statusNuvem('☁️ Copiado na nuvem às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
+    }).catch(function (e) {
+      statusNuvem(e === 'sem-banco' ? '📱 Guardado só neste iPhone' : '⚠️ Sem internet ou nuvem fora do ar. Guardado neste iPhone; tento de novo depois.');
+    }).then(function () {
+      nuvem.rodando = false;
+      if (nuvem.denovo) { nuvem.denovo = false; agendarSincronia(); }
+    });
+  }
+  function agendarSincronia() { clearTimeout(nuvem.timer); nuvem.timer = setTimeout(sincronizar, 1500); }
+
+  function gravarLocal() {
     localStorage.setItem(CHAVE, JSON.stringify(gastos));
     localStorage.setItem(CHAVE_APRENDIDO, JSON.stringify(aprendido));
     localStorage.setItem(CHAVE_EVENTOS, JSON.stringify(eventos));
     if (ativoId) localStorage.setItem(CHAVE_ATIVO, ativoId); else localStorage.removeItem(CHAVE_ATIVO);
+    foto = tirarFoto();
+    localStorage.setItem(CHAVE_APAGADOS, JSON.stringify(apagados));
+    localStorage.setItem(CHAVE_FOTO, JSON.stringify(foto));
   }
+  function salvarTudo() { marcarMudancas(); gravarLocal(); agendarSincronia(); }
   function eventoPorId(id) { return eventos.find(function (e) { return e.id === id; }); }
   function eventoAtivo() { return ativoId ? eventoPorId(ativoId) : null; }
   function acharEvento(nome) {
@@ -748,6 +817,7 @@
     if (novo === null) return;
     if (novo.trim()) localStorage.setItem(CHAVE_CODIGO, novo.trim()); else localStorage.removeItem(CHAVE_CODIGO);
     avisar('Código guardado. Fale um gasto para testar.', null);
+    nuvem.estado = 'local'; sincronizar();
   });
 
   // ---------- exportar ----------
@@ -772,6 +842,9 @@
   });
 
   desenhar();
+  if (!foto) { foto = tirarFoto(); localStorage.setItem(CHAVE_FOTO, JSON.stringify(foto)); }
+  sincronizar();
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) sincronizar(); });
 })();
 </script>
 </body>
