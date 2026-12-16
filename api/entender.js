@@ -9,7 +9,7 @@ export const MOEDAS = ['BRL', 'EUR', 'USD', 'GBP', 'CHF', 'ARS', 'CLP', 'UYU', '
 export const CATEGORIAS = ['Alimentação', 'Mercado', 'Transporte', 'Casa', 'Saúde', 'Lazer', 'Compras', 'Educação', 'Cuidados pessoais', 'Outros'];
 
 const Resposta = z.object({
-  acao: z.enum(['registrar', 'perguntar', 'nada', 'criar_evento', 'encerrar_evento', 'total_evento', 'consultar']),
+  acao: z.enum(['registrar', 'perguntar', 'nada', 'criar_evento', 'encerrar_evento', 'total_evento', 'consultar', 'definir_fixos', 'remover_fixo']),
   gastos: z.array(z.object({
     valor: z.number(),
     categoria: z.enum(CATEGORIAS),
@@ -19,6 +19,13 @@ const Resposta = z.object({
     moeda: z.enum(MOEDAS),
   })),
   evento: z.string(),
+  fixos: z.array(z.object({
+    tipo: z.enum(['renda', 'gasto']),
+    descricao: z.string(),
+    valor: z.number(),
+    categoria: z.enum(CATEGORIAS),
+    dia: z.number().int(),
+  })),
   consulta: z.object({
     titulo: z.string(),
     inicio: z.string(),
@@ -26,14 +33,15 @@ const Resposta = z.object({
     categorias: z.array(z.enum(CATEGORIAS)),
     busca: z.string(),
     evento: z.string(),
-    tipo: z.enum(['total', 'maiores', 'por_categoria', 'comparar']),
+    tipo: z.enum(['total', 'maiores', 'por_categoria', 'comparar', 'saldo_mes']),
     comparar_inicio: z.string(),
     comparar_fim: z.string(),
   }),
   resposta: z.string(),
 });
 
-function montarSistema(hoje, eventos, ativo) {
+function montarSistema(hoje, eventos, ativo, fixos) {
+  const fixosTxt = fixos.length ? fixos.map(f => '"' + f + '"').join(', ') : 'nenhum';
   return `Você é o assistente de um app brasileiro de anotar gastos por voz.
 O texto do usuário vem do reconhecimento de voz do iPhone e pode ter erros, palavras repetidas ou números escritos por extenso.
 
@@ -69,9 +77,13 @@ Escolha a acao:
   consulta.evento: nome exato de um evento existente se a pergunta for sobre ele. Senão "".
   consulta.tipo: "maiores" para maior/maiores gastos; "por_categoria" para "em que eu mais gasto"/"onde gasto mais"; "comparar" para comparar dois períodos (ponha o segundo período em comparar_inicio e comparar_fim); senão "total".
   Em "resposta" diga só algo curto como "Vou ver."
+- "definir_fixos": a pessoa informa algo que se repete TODO MÊS: renda ("meu salário é 5 mil e cai dia 5", "ganho 800 de freela todo dia 20") ou gasto fixo ("aluguel 1500 todo dia 10", "pago Netflix 55,90 por mês"). Ponha cada um em "fixos": tipo "renda" ou "gasto", descricao curta ("Salário", "Aluguel"), valor em reais, categoria (para renda use "Outros"), dia do mês (1 a 31; se não disser, use 1). Em "resposta" confirme curto. Um gasto de uma vez só NÃO é fixo: use "registrar".
+- "remover_fixo": a pessoa diz que um fixo acabou ("cancelei a Netflix", "não pago mais academia"). Ponha em "fixos" um item com a descricao dele (valor 0, dia 1, tipo certo).
+  Fixos já cadastrados: ${fixosTxt}.
+- Para perguntas como "quanto sobra esse mês?", "como estou esse mês?", "vou fechar no azul?": acao "consultar" com consulta.tipo "saldo_mes" e o período do mês perguntado.
 - "perguntar": quando falta o valor ou não dá para entender. Faça uma pergunta curta em "resposta" e deixe "gastos" vazio.
 - "nada": quando a frase não é nenhum desses casos (ex.: "oi"). Responda curto em "resposta".
-Quando a acao não usar um campo, deixe "gastos" vazio, "evento" como "" e "consulta" com textos vazios, listas vazias e tipo "total".
+Quando a acao não usar um campo, deixe "gastos" e "fixos" vazios, "evento" como "" e "consulta" com textos vazios, listas vazias e tipo "total".
 
 "resposta" é uma frase curta e simpática em português do Brasil, que o app mostra na tela. Ao registrar, confirme o que anotou, por exemplo "Anotei R$ 35,00 de almoço na Viagem Alemanha."`;
 }
@@ -133,6 +145,8 @@ export default async function handler(req, res) {
   const hoje = /^\d{4}-\d{2}-\d{2}$/.test(corpo.hoje || '') ? corpo.hoje : hojeServidor;
   const eventos = (Array.isArray(corpo.eventos) ? corpo.eventos : [])
     .filter(e => typeof e === 'string').map(e => e.slice(0, 60)).slice(-30);
+  const fixosNomes = (Array.isArray(corpo.fixos) ? corpo.fixos : [])
+    .filter(e => typeof e === 'string').map(e => e.slice(0, 60)).slice(0, 40);
   const ativo = typeof corpo.evento_ativo === 'string' ? corpo.evento_ativo.slice(0, 60) : '';
 
   // Conversa: as últimas trocas (quando o app fez uma pergunta e a pessoa respondeu).
@@ -154,7 +168,7 @@ export default async function handler(req, res) {
     const resposta = await obterCliente().messages.parse({
       model: 'claude-haiku-5-5',
       max_tokens: 2000,
-      system: montarSistema(hoje, eventos, ativo),
+      system: montarSistema(hoje, eventos, ativo, fixosNomes),
       output_config: { effort: 'low', format: zodOutputFormat(Resposta) },
       messages,
     });
@@ -185,6 +199,12 @@ export default async function handler(req, res) {
       }
     }
     if (saida.acao === 'registrar' && !saida.gastos.length) saida.acao = 'perguntar';
+    saida.fixos = (saida.fixos || []).map(f => ({
+      ...f, descricao: (f.descricao || '').trim().slice(0, 60),
+      valor: Math.round(Math.max(0, f.valor) * 100) / 100, dia: Math.max(1, Math.min(31, f.dia || 1)),
+    })).filter(f => f.descricao);
+    if (saida.acao === 'definir_fixos' && !saida.fixos.some(f => f.valor > 0)) saida.acao = 'perguntar';
+    if (saida.acao === 'remover_fixo' && !saida.fixos.length) saida.acao = 'perguntar';
     if (saida.acao === 'consultar') {
       const c = saida.consulta, ok = d => /^\d{4}-\d{2}-\d{2}$/.test(d);
       if (!ok(c.fim) || c.fim > hoje) c.fim = hoje;
