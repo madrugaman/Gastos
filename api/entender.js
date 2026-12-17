@@ -179,9 +179,9 @@ export default async function handler(req, res) {
   try {
     const resposta = await obterCliente().messages.parse({
       model: process.env.MODELO_IA || 'claude-haiku-5-5',
-      max_tokens: 2000,
+      max_tokens: 4000,
       system: montarSistema(hoje, eventos, ativo, fixosNomes),
-      output_config: { effort: process.env.ESFORCO_IA || 'low', format: zodOutputFormat(Resposta) },
+      output_config: { effort: process.env.ESFORCO_IA || 'medium', format: zodOutputFormat(Resposta) },
       messages,
     });
     if (resposta.stop_reason === 'refusal' || !resposta.parsed_output) {
