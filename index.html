@@ -153,6 +153,7 @@
         <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/><path d="M8 21h8"/>
       </svg>
     </button>
+    <div id="fonte" style="font-size:12px;color:var(--suave);margin-top:4px;min-height:14px"></div>
     <div id="dica">Toque e fale, por exemplo:<br>“gastei 35 reais no almoço”</div>
   </section>
 
@@ -538,7 +539,9 @@
       fecharConfirmacao();
     }
     dica('Entendendo…');
+    $('fonte').textContent = '';
     perguntarIA(frase).then(function (r) {
+      $('fonte').textContent = '🤖 Respondido pela IA' + (r.modelo ? ' (' + r.modelo + ')' : '');
       var falado = historico.filter(function (h) { return h.papel === 'usuario'; }).map(function (h) { return h.texto; }).concat([frase]).join(' … ');
       if (r.acao === 'criar_evento') {
         var novoEv = obterEvento(r.evento);
@@ -614,6 +617,7 @@
       }
     }).catch(function (e) {
       historico = [];
+      $('fonte').textContent = '📏 Modo simples, sem IA' + (e && e.motivo ? ': ' + e.motivo : '');
       if (/^Correção: /.test(frase)) { dica(((e && e.motivo) || 'A IA não respondeu.') + ' Fale o gasto inteiro de novo.', true); return; }
       registrarComRegras(frase, e && e.motivo);
     }).then(function () { ocupado = false; });

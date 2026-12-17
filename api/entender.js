@@ -178,10 +178,10 @@ export default async function handler(req, res) {
 
   try {
     const resposta = await obterCliente().messages.parse({
-      model: 'claude-haiku-5-5',
+      model: process.env.MODELO_IA || 'claude-haiku-5-5',
       max_tokens: 2000,
       system: montarSistema(hoje, eventos, ativo, fixosNomes),
-      output_config: { effort: 'low', format: zodOutputFormat(Resposta) },
+      output_config: { effort: process.env.ESFORCO_IA || 'low', format: zodOutputFormat(Resposta) },
       messages,
     });
     if (resposta.stop_reason === 'refusal' || !resposta.parsed_output) {
@@ -227,6 +227,7 @@ export default async function handler(req, res) {
       c.titulo = (c.titulo || 'Seus gastos').trim().slice(0, 60);
     }
     if (['criar_evento', 'encerrar_evento', 'total_evento'].includes(saida.acao) && !saida.evento) saida.acao = 'perguntar';
+    saida.modelo = resposta.model;
     return res.status(200).json(saida);
   } catch (e) {
     const detalhe = String((e && e.message) || e).slice(0, 300);
