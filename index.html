@@ -144,7 +144,8 @@
   <div id="mesCard"><div class="lin"><span id="mesNome"></span><span>sobra prevista</span></div>
     <div class="sobra" id="mesSobra"></div>
     <div class="barra"><i id="barSaiu"></i><i class="p" id="barFalta"></i></div>
-    <div class="lin" style="margin-top:6px"><span id="mesSaiu"></span><span id="mesRenda"></span></div></div>
+    <div class="lin" style="margin-top:6px"><span id="mesSaiu"></span><span id="mesRenda"></span></div>
+    <div class="lin" id="mesProjLin" style="margin-top:6px;display:none"><span>Na conta no fim do mês</span><b id="mesProj"></b></div></div>
   <div id="faixa"><div class="txt" id="faixaTxt"></div><button id="faixaVer" type="button">Ver</button><button id="faixaFim" type="button">Encerrar</button></div>
 
   <section class="falar">
@@ -236,6 +237,7 @@
     <label for="pfDesc">Descrição</label><input id="pfDesc" type="text">
     <label for="pfValor">Valor por mês (R$)</label><input id="pfValor" type="text" inputmode="decimal">
     <label for="pfDia">Dia do mês</label><input id="pfDia" type="number" min="1" max="31" inputmode="numeric">
+    <label for="pfAte">Até quando (vazio = sem fim)</label><input id="pfAte" type="month">
     <div class="acoes">
       <button class="btn perigo" id="pfApagar" type="button">Apagar</button>
       <button class="btn sec" id="pfCancelar" type="button">Cancelar</button>
@@ -255,6 +257,8 @@
   var CHAVE_FIXOS = 'gastos.fixos.v1';
   var fixos = ler(CHAVE_FIXOS, []);   // renda e gastos que se repetem todo mês
   var aprendido = ler(CHAVE_APRENDIDO, {});
+  var CHAVE_SALDO = 'gastos.saldo.v1';
+  var saldo = ler(CHAVE_SALDO, null);   // { valor, quando (data e hora), mod }
   var desfazer = null, timerAviso = null, editandoId = null, ultimosNovos = [];
 
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
@@ -294,6 +298,7 @@
     gastos = juntarListas(gastos, remoto.gastos || [], '', apagados);
     eventos = juntarListas(eventos, remoto.eventos || [], 'e:', apagados);
     fixos = juntarListas(fixos, remoto.fixos || [], 'f:', apagados);
+    if (remoto.saldo && (!saldo || (remoto.saldo.mod || 0) > (saldo.mod || 0))) saldo = remoto.saldo;
     Object.keys(remoto.aprendido || {}).forEach(function (k) { if (!aprendido[k]) aprendido[k] = remoto.aprendido[k]; });
     if (ativoId && !eventoPorId(ativoId)) ativoId = '';
   }
@@ -313,7 +318,7 @@
       juntar(j.dados);
       gravarLocal(); lancarFixos(); desenhar();
       return fetch('api/dados', { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, h),
-        body: JSON.stringify({ gastos: gastos, eventos: eventos, fixos: fixos, aprendido: aprendido, apagados: apagados }) });
+        body: JSON.stringify({ gastos: gastos, eventos: eventos, fixos: fixos, saldo: saldo, aprendido: aprendido, apagados: apagados }) });
     }).then(function (r) {
       if (!r.ok) throw 'erro';
       nuvem.estado = 'ok';
@@ -332,6 +337,7 @@
     localStorage.setItem(CHAVE_APRENDIDO, JSON.stringify(aprendido));
     localStorage.setItem(CHAVE_EVENTOS, JSON.stringify(eventos));
     localStorage.setItem(CHAVE_FIXOS, JSON.stringify(fixos));
+    if (saldo) localStorage.setItem(CHAVE_SALDO, JSON.stringify(saldo)); else localStorage.removeItem(CHAVE_SALDO);
     if (ativoId) localStorage.setItem(CHAVE_ATIVO, ativoId); else localStorage.removeItem(CHAVE_ATIVO);
     foto = tirarFoto();
     localStorage.setItem(CHAVE_APAGADOS, JSON.stringify(apagados));
@@ -363,6 +369,9 @@
 
   // ---------- renda e gastos fixos ----------
   function mesDe(ymd) { return ymd.slice(0, 7); }
+  // Um fixo vale num mês se já começou (desde) e ainda não terminou (ate, inclusive).
+  function valeNoMes(f, mes) { return (!f.desde || f.desde <= mes) && (!f.ate || f.ate >= mes); }
+  function nomeMesAno(mes) { var p = mes.split('-'); return new Date(+p[0], +p[1] - 1, 1).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }).replace('.', '').replace(' de ', '/'); }
   function ultimoDia(ano, mes1) { return new Date(ano, mes1, 0).getDate(); }
   function acharFixo(nome) {
     var k = chaveDesc(nome); if (!k) return null;
@@ -373,7 +382,7 @@
   function lancarFixos() {
     var hoje = new Date(), ymd = diaLocal(hoje.toISOString()), mes = mesDe(ymd), mudou = false;
     fixos.forEach(function (f) {
-      if (f.tipo !== 'gasto' || (f.desde && f.desde > mes)) return;
+      if (f.tipo !== 'gasto' || !valeNoMes(f, mes)) return;
       var dia = Math.min(f.dia, ultimoDia(hoje.getFullYear(), hoje.getMonth() + 1));
       if (hoje.getDate() < dia) return;
       var id = 'fx-' + f.id + '-' + mes;
@@ -387,17 +396,45 @@
   // Números de um mês: renda, o que já saiu, fixos que ainda vão sair.
   function numerosDoMes(mes) {
     var p = mes.split('-'), ano = +p[0], m = +p[1];
-    var renda = fixos.filter(function (f) { return f.tipo === 'renda' && (!f.desde || f.desde <= mes); })
+    var renda = fixos.filter(function (f) { return f.tipo === 'renda' && valeNoMes(f, mes); })
                      .reduce(function (s, f) { return s + f.valor; }, 0);
     var doMes = gastos.filter(function (g) { return mesDe(diaLocal(g.data)) === mes; });
     var saiu = totalDe(doMes);
     var faltam = fixos.filter(function (f) {
-      return f.tipo === 'gasto' && (!f.desde || f.desde <= mes) &&
+      return f.tipo === 'gasto' && valeNoMes(f, mes) &&
         !doMes.some(function (g) { return g.fixo === f.id; }) && !apagados['fx-' + f.id + '-' + mes];
     });
     var aPagar = faltam.reduce(function (s, f) { return s + f.valor; }, 0);
     return { renda: renda, saiu: saiu, aPagar: aPagar, faltam: faltam, sobra: renda - saiu - aPagar, ano: ano, m: m };
   }
+  // Projeção: saldo informado + rendas que ainda vão cair - gastos anotados depois do saldo - fixos que ainda vão sair.
+  function projetar(fim) {
+    var agora = new Date(), hoje = diaLocal(agora.toISOString());
+    var desde = saldo ? saldo.quando : agora.toISOString(), diaSaldo = diaLocal(desde);
+    var base = saldo ? saldo.valor : 0;
+    var depois = gastos.filter(function (g) { return g.data > desde; });
+    var gastoDepois = totalDe(depois);
+    var entradas = [], saidas = [];
+    var p = hoje.split('-'), ano = +p[0], m = +p[1];
+    for (var i = 0; i < 120; i++) {
+      var mes = ano + '-' + String(m).padStart(2, '0');
+      if (mes > mesDe(fim)) break;
+      fixos.forEach(function (f) {
+        if (!valeNoMes(f, mes)) return;
+        var d = mes + '-' + String(Math.min(f.dia, ultimoDia(ano, m))).padStart(2, '0');
+        if (d > fim) return;
+        if (f.tipo === 'renda') { if (d > diaSaldo) entradas.push([f.descricao, d, f.valor]); }
+        else if (d > hoje && !apagados['fx-' + f.id + '-' + mes] && !gastos.some(function (g) { return g.id === 'fx-' + f.id + '-' + mes; })) saidas.push([f.descricao, d, f.valor]);
+      });
+      m++; if (m > 12) { m = 1; ano++; }
+    }
+    var ord = function (a, b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0; };
+    entradas.sort(ord); saidas.sort(ord);
+    var somaE = entradas.reduce(function (s, x) { return s + x[2]; }, 0), somaS = saidas.reduce(function (s, x) { return s + x[2]; }, 0);
+    return { base: base, diaSaldo: diaSaldo, temSaldo: !!saldo, depois: depois, gastoDepois: gastoDepois,
+      entradas: entradas, saidas: saidas, final: Math.round((base + somaE - gastoDepois - somaS) * 100) / 100 };
+  }
+  function fimDoMes(ymd) { var p = ymd.split('-'); return ymd.slice(0, 8) + String(ultimoDia(+p[0], +p[1])).padStart(2, '0'); }
   function nomeMes(mes) { var p = mes.split('-'); return new Date(+p[0], +p[1] - 1, 1).toLocaleDateString('pt-BR', { month: 'long' }); }
 
   // ---------- modo turbo / revisar ----------
@@ -502,7 +539,8 @@
         frase: frase, historico: historico, hoje: diaLocal(new Date().toISOString()),
         eventos: eventos.map(function (e) { return e.nome; }),
         evento_ativo: eventoAtivo() ? eventoAtivo().nome : '',
-        fixos: fixos.map(function (f) { return f.descricao + ' (' + (f.tipo === 'renda' ? 'renda' : 'gasto') + ', ' + reais(f.valor) + ', dia ' + f.dia + ')'; })
+        saldo: saldo ? reais(saldo.valor) + ' em ' + fmtCurta(diaLocal(saldo.quando)) : '',
+        fixos: fixos.map(function (f) { return f.descricao + ' (' + (f.tipo === 'renda' ? 'renda' : 'gasto') + ', ' + reais(f.valor) + ', dia ' + f.dia + (f.ate ? ', até ' + f.ate : '') + ')'; })
       })
     }).then(function (resp) {
       if (resp.status === 401 && !tentouCodigo) {
@@ -567,8 +605,9 @@
         if (evFim && evFim.id === ativoId) ativoId = '';
         salvarTudo(); desenhar();
         dica(evFim ? 'Encerrei “' + evFim.nome + '”: ' + reais(totalDe(gastosDoEvento(evFim.id))) + ' no total.' : (r.resposta || 'Não achei esse evento.'));
-      } else if (r.acao === 'definir_fixos') {
+      } else if (r.acao === 'definir_fixos' || r.acao === 'definir_saldo') {
         historico = []; $('frase').value = '';
+        if (r.acao === 'definir_saldo' && typeof r.saldo === 'number') saldo = { valor: r.saldo, quando: new Date().toISOString(), mod: Date.now() };
         var mesAtual = mesDe(diaLocal(new Date().toISOString()));
         var novos = r.fixos || [];
         novos.forEach(function (x) {
@@ -579,11 +618,12 @@
           var f = mesmoNome.find(function (z) { return z.dia === x.dia; }) ||
                   (mesmoNome.length === 1 && repetidos === 1 ? mesmoNome[0] : (repetidos === 1 && !mesmoNome.length ? acharFixo(x.descricao) : null));
           if (f && f.tipo !== x.tipo) f = null;
-          if (f) { f.valor = x.valor; f.dia = x.dia; f.categoria = x.categoria; }
-          else fixos.push({ id: novoId(), tipo: x.tipo, descricao: x.descricao, valor: x.valor, categoria: x.categoria, dia: x.dia, desde: mesAtual });
+          if (f) { f.valor = x.valor; f.dia = x.dia; f.categoria = x.categoria; if (x.ate) f.ate = x.ate; }
+          else { var nf = { id: novoId(), tipo: x.tipo, descricao: x.descricao, valor: x.valor, categoria: x.categoria, dia: x.dia, desde: mesAtual }; if (x.ate) nf.ate = x.ate; fixos.push(nf); }
         });
         salvarTudo(); lancarFixos(); desenhar();
-        dica(r.resposta || 'Anotei.');
+        if (r.consulta && r.consulta.tipo === 'projecao') responderConsulta(r.consulta);
+        else dica(r.resposta || 'Anotei.');
       } else if (r.acao === 'remover_fixo') {
         historico = []; $('frase').value = '';
         var tirados = [];
@@ -809,8 +849,10 @@
     $('totalMes').textContent = reais(total);
 
     var mesAt = mesDe(diaLocal(agora.toISOString())), nm = numerosDoMes(mesAt);
-    $('mesCard').classList.toggle('on', fixos.length > 0);
-    if (fixos.length) {
+    $('mesCard').classList.toggle('on', fixos.length > 0 || !!saldo);
+    $('mesProjLin').style.display = saldo ? '' : 'none';
+    if (saldo) { var pjm = projetar(fimDoMes(diaLocal(agora.toISOString()))); $('mesProj').textContent = reais(pjm.final); }
+    if (fixos.length || saldo) {
       $('mesNome').textContent = nomeMes(mesAt).replace(/^./, function (c) { return c.toUpperCase(); });
       $('mesSobra').textContent = reais(nm.sobra);
       $('mesSobra').classList.toggle('neg', nm.sobra < 0);
@@ -826,7 +868,7 @@
       var li = document.createElement('li');
       li.innerHTML = '<div class="info"><div class="desc"></div><div class="cat"></div></div><div class="val"></div>';
       li.querySelector('.desc').textContent = (f.tipo === 'renda' ? '💰 ' : '🔁 ') + f.descricao;
-      li.querySelector('.cat').textContent = (f.tipo === 'renda' ? 'Renda' : f.categoria) + ' · todo dia ' + f.dia;
+      li.querySelector('.cat').textContent = (f.tipo === 'renda' ? 'Renda' : f.categoria) + ' · todo dia ' + f.dia + (f.ate ? ' · até ' + nomeMesAno(f.ate) : '');
       li.querySelector('.val').textContent = (f.tipo === 'renda' ? '+ ' : '') + reais(f.valor);
       li.addEventListener('click', function () { abrirFixo(f.id); });
       lf.appendChild(li);
@@ -937,6 +979,7 @@
     fixoAberto = id;
     $('pfTitulo').textContent = f.tipo === 'renda' ? 'Renda mensal' : 'Gasto fixo mensal';
     $('pfDesc').value = f.descricao; $('pfValor').value = f.valor.toFixed(2).replace('.', ','); $('pfDia').value = f.dia;
+    $('pfAte').value = f.ate || '';
     $('fundo').classList.add('on'); $('pFixo').classList.add('on');
   }
   function fecharFixo() { fixoAberto = null; $('pFixo').classList.remove('on'); $('fundo').classList.remove('on'); }
@@ -948,6 +991,7 @@
     if (!(v > 0)) { $('pfValor').focus(); return; }
     f.descricao = $('pfDesc').value.trim() || f.descricao; f.valor = Math.round(v * 100) / 100;
     f.dia = Math.max(1, Math.min(31, d || f.dia));
+    var ate = $('pfAte').value; if (/^\d{4}-\d{2}$/.test(ate)) f.ate = ate; else delete f.ate;
     salvarTudo(); lancarFixos(); desenhar(); fecharFixo(); avisar('Fixo atualizado.', null);
   });
   $('pfApagar').addEventListener('click', function () {
@@ -958,6 +1002,7 @@
   });
   $('mesCard').addEventListener('click', function () {
     var hoje = diaLocal(new Date().toISOString());
+    if (saldo && !fixos.length) return responderConsulta({ titulo: 'Projeção do mês', inicio: hoje, fim: fimDoMes(hoje), categorias: [], busca: '', evento: '', tipo: 'projecao' });
     responderConsulta({ titulo: 'Seu mês', inicio: hoje.slice(0, 8) + '01', fim: hoje, categorias: [], busca: '', evento: '', tipo: 'saldo_mes' });
   });
 
@@ -1010,7 +1055,16 @@
     var lista = filtrar(c, c.inicio, c.fim), total = totalDe(lista);
     var periodo = fmtCurta(c.inicio) + ' a ' + fmtCurta(c.fim);
     var texto, linhas;
-    if (c.tipo === 'saldo_mes') {
+    if (c.tipo === 'projecao') {
+      var pj = projetar(c.fim), quando = fmtCurta(c.fim) + '/' + c.fim.slice(0, 4);
+      texto = (pj.temSaldo ? '' : 'Ainda não sei seu saldo, então contei a partir de zero. Diga, por exemplo: “hoje tenho 1000 reais”. ') +
+        'Em ' + quando + ' você deve ter ' + reais(pj.final) + '.';
+      linhas = [[pj.temSaldo ? 'Saldo em ' + fmtCurta(pj.diaSaldo) : 'Saldo (não informado)', pj.base]];
+      if (pj.gastoDepois) linhas.push(['− Gastos anotados depois', pj.gastoDepois]);
+      pj.entradas.forEach(function (x) { linhas.push(['+ ' + x[0] + ' (' + fmtCurta(x[1]) + ')', x[2]]); });
+      pj.saidas.forEach(function (x) { linhas.push(['− ' + x[0] + ' (' + fmtCurta(x[1]) + ')', x[2]]); });
+      lista = pj.depois; total = pj.final; periodo = 'até ' + quando;
+    } else if (c.tipo === 'saldo_mes') {
       var mesC = mesDe(c.fim), n = numerosDoMes(mesC);
       if (!n.renda && !fixos.length) {
         texto = 'Ainda não sei sua renda. Diga, por exemplo: “meu salário é 5 mil e cai dia 5”.';
@@ -1047,7 +1101,7 @@
     // painel com o detalhe
     $('pevNome').textContent = c.titulo;
     $('pevTotal').textContent = reais(total);
-    $('pevSub').textContent = c.tipo === 'saldo_mes' ? 'Sobra prevista · ' + periodo : lista.length + (lista.length === 1 ? ' gasto' : ' gastos') + ' · ' + periodo;
+    $('pevSub').textContent = c.tipo === 'saldo_mes' ? 'Sobra prevista · ' + periodo : c.tipo === 'projecao' ? 'Projeção ' + periodo : lista.length + (lista.length === 1 ? ' gasto' : ' gastos') + ' · ' + periodo;
     var box = $('pevCats'); box.innerHTML = '';
     linhas.forEach(function (l) {
       var d = document.createElement('div'); d.className = 'linha';

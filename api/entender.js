@@ -9,7 +9,7 @@ export const MOEDAS = ['BRL', 'EUR', 'USD', 'GBP', 'CHF', 'ARS', 'CLP', 'UYU', '
 export const CATEGORIAS = ['Alimentação', 'Mercado', 'Transporte', 'Casa', 'Saúde', 'Lazer', 'Compras', 'Educação', 'Cuidados pessoais', 'Outros'];
 
 const Resposta = z.object({
-  acao: z.enum(['registrar', 'perguntar', 'nada', 'criar_evento', 'encerrar_evento', 'total_evento', 'consultar', 'definir_fixos', 'remover_fixo']),
+  acao: z.enum(['registrar', 'perguntar', 'nada', 'criar_evento', 'encerrar_evento', 'total_evento', 'consultar', 'definir_fixos', 'remover_fixo', 'definir_saldo']),
   gastos: z.array(z.object({
     valor: z.number(),
     categoria: z.enum(CATEGORIAS),
@@ -25,7 +25,9 @@ const Resposta = z.object({
     valor: z.number(),
     categoria: z.enum(CATEGORIAS),
     dia: z.number().int(),
+    ate: z.string(),
   })),
+  saldo: z.number(),
   consulta: z.object({
     titulo: z.string(),
     inicio: z.string(),
@@ -33,20 +35,21 @@ const Resposta = z.object({
     categorias: z.array(z.enum(CATEGORIAS)),
     busca: z.string(),
     evento: z.string(),
-    tipo: z.enum(['total', 'maiores', 'por_categoria', 'comparar', 'saldo_mes']),
+    tipo: z.enum(['total', 'maiores', 'por_categoria', 'comparar', 'saldo_mes', 'projecao']),
     comparar_inicio: z.string(),
     comparar_fim: z.string(),
   }),
   resposta: z.string(),
 });
 
-function montarSistema(hoje, eventos, ativo, fixos) {
+function montarSistema(hoje, eventos, ativo, fixos, saldo) {
   const fixosTxt = fixos.length ? fixos.map(f => '"' + f + '"').join(', ') : 'nenhum';
   return `Você é o assistente de um app brasileiro de anotar gastos por voz.
 O texto do usuário vem do reconhecimento de voz do iPhone e pode ter erros, palavras repetidas ou números escritos por extenso.
 
 Hoje é ${hoje} (ano-mês-dia).
 Eventos que já existem (viagens, festas etc.): ${eventos.length ? eventos.map(e => '"' + e + '"').join(', ') : 'nenhum'}.
+Saldo informado pela pessoa: ${saldo || 'nenhum'}.
 Evento ativo agora: ${ativo ? '"' + ativo + '"' : 'nenhum'}.
 
 Para cada gasto, descubra:
@@ -77,16 +80,19 @@ Escolha a acao:
   consulta.evento: nome exato de um evento existente se a pergunta for sobre ele. Senão "".
   consulta.tipo: "maiores" para maior/maiores gastos; "por_categoria" para "em que eu mais gasto"/"onde gasto mais"; "comparar" para comparar dois períodos (ponha o segundo período em comparar_inicio e comparar_fim); senão "total".
   Em "resposta" diga só algo curto como "Vou ver."
-- "definir_fixos": a pessoa informa algo que se repete TODO MÊS: renda ("meu salário é 5 mil e cai dia 5", "ganho 800 de freela todo dia 20") ou gasto fixo ("aluguel 1500 todo dia 10", "pago Netflix 55,90 por mês"). Ponha cada um em "fixos": tipo "renda" ou "gasto", descricao curta ("Salário", "Aluguel"), valor em reais, categoria (para renda use "Outros"), dia do mês (1 a 31; se não disser, use 1). Em "resposta" confirme curto. Um gasto de uma vez só NÃO é fixo: use "registrar".
+- "definir_fixos": a pessoa informa algo que se repete TODO MÊS: renda ("meu salário é 5 mil e cai dia 5", "ganho 800 de freela todo dia 20") ou gasto fixo ("aluguel 1500 todo dia 10", "pago Netflix 55,90 por mês"). Ponha cada um em "fixos": tipo "renda" ou "gasto", descricao curta ("Salário", "Aluguel"), valor em reais, categoria (para renda use "Outros"), dia do mês (1 a 31; se não disser, use 1), e "ate": o último mês em que ele acontece, no formato AAAA-MM, quando a pessoa disser que tem fim ("até março do ano que vem" = o março seguinte; "por mais 3 meses" = conte a partir deste mês; "parcela de 200 em 5 vezes" = 5 meses a partir deste); sem fim, "". Em "resposta" confirme curto, dizendo até quando, se tiver fim. Um gasto de uma vez só NÃO é fixo: use "registrar".
   Vários dias no mesmo mês: crie UM item para cada dia. "2 mil no dia 15 e 2 mil no dia 30" = dois itens de 2000 (dia 15 e dia 30).
   Se a pessoa disser um valor e vários dias sem deixar claro se é o valor de cada dia ou o total dividido ("ganho 5 mil no dia 15 e no dia 30"), use acao "perguntar": "São 5 mil em cada dia, ou 5 mil no total, metade em cada dia?". Quando ela responder, crie os itens.
   O ditado do iPhone às vezes escreve números como horário: "dia 15h02, mil" quer dizer "dia 15 e 2 mil"; "15h" quer dizer "dia 15". Nunca trate como horário.
 - "remover_fixo": a pessoa diz que um fixo acabou ("cancelei a Netflix", "não pago mais academia"). Ponha em "fixos" um item com a descricao dele (valor 0, dia 1, tipo certo).
   Fixos já cadastrados: ${fixosTxt}.
 - Para perguntas como "quanto sobra esse mês?", "como estou esse mês?", "vou fechar no azul?": acao "consultar" com consulta.tipo "saldo_mes" e o período do mês perguntado.
+- "definir_saldo": a pessoa diz quanto dinheiro tem AGORA na conta ("hoje tenho 1000 reais", "meu saldo é 2.350", "tenho 500 na conta"). Ponha o valor em "saldo" (pode ser negativo se ela disser que está no vermelho). Se a mesma frase também trouxer renda ou fixos, ponha-os em "fixos" que o app guarda os dois. Em "resposta" confirme curto.
+- Para PROJEÇÕES ("quanto vou ter no fim do mês?", "quanto vou ter em março?", "faz uma projeção até junho"): acao "consultar" com consulta.tipo "projecao", consulta.inicio = hoje e consulta.fim = a data final (o último dia do mês citado; "fim do mês" = último dia deste mês; sem data, fim deste mês). Aqui fim PODE ser no futuro. O app faz a conta com saldo, rendas e fixos.
+  Se a frase traz saldo, renda ou fixos E pede projeção, use "definir_saldo" (com "fixos" preenchido) e ponha consulta.tipo "projecao" com a data final: o app guarda e já mostra a projeção.
 - "perguntar": quando falta o valor ou não dá para entender. Faça uma pergunta curta em "resposta" e deixe "gastos" vazio.
 - "nada": quando a frase não é nenhum desses casos (ex.: "oi"). Responda curto em "resposta".
-Quando a acao não usar um campo, deixe "gastos" e "fixos" vazios, "evento" como "" e "consulta" com textos vazios, listas vazias e tipo "total".
+Quando a acao não usar um campo, deixe "gastos" e "fixos" vazios, "saldo" 0, "evento" como "" e "consulta" com textos vazios, listas vazias e tipo "total".
 
 "resposta" é uma frase curta e simpática em português do Brasil, que o app mostra na tela. Ao registrar, confirme o que anotou, por exemplo "Anotei R$ 35,00 de almoço na Viagem Alemanha."`;
 }
@@ -159,6 +165,7 @@ export default async function handler(req, res) {
     .filter(e => typeof e === 'string').map(e => e.slice(0, 60)).slice(-30);
   const fixosNomes = (Array.isArray(corpo.fixos) ? corpo.fixos : [])
     .filter(e => typeof e === 'string').map(e => e.slice(0, 60)).slice(0, 40);
+  const saldoTxt = typeof corpo.saldo === 'string' ? corpo.saldo.slice(0, 80) : '';
   const ativo = typeof corpo.evento_ativo === 'string' ? corpo.evento_ativo.slice(0, 60) : '';
 
   // Conversa: as últimas trocas (quando o app fez uma pergunta e a pessoa respondeu).
@@ -180,7 +187,7 @@ export default async function handler(req, res) {
     const resposta = await obterCliente().messages.parse({
       model: process.env.MODELO_IA || 'claude-haiku-5-5',
       max_tokens: 4000,
-      system: montarSistema(hoje, eventos, ativo, fixosNomes),
+      system: montarSistema(hoje, eventos, ativo, fixosNomes, saldoTxt),
       output_config: { effort: process.env.ESFORCO_IA || 'medium', format: zodOutputFormat(Resposta) },
       messages,
     });
@@ -214,10 +221,18 @@ export default async function handler(req, res) {
     saida.fixos = (saida.fixos || []).map(f => ({
       ...f, descricao: (f.descricao || '').trim().slice(0, 60),
       valor: Math.round(Math.max(0, f.valor) * 100) / 100, dia: Math.max(1, Math.min(31, f.dia || 1)),
+      ate: /^\d{4}-\d{2}$/.test(f.ate || '') && f.ate >= hoje.slice(0, 7) ? f.ate : '',
     })).filter(f => f.descricao);
     if (saida.acao === 'definir_fixos' && !saida.fixos.some(f => f.valor > 0)) saida.acao = 'perguntar';
     if (saida.acao === 'remover_fixo' && !saida.fixos.length) saida.acao = 'perguntar';
-    if (saida.acao === 'consultar') {
+    saida.saldo = Math.round((Number(saida.saldo) || 0) * 100) / 100;
+    if (saida.acao === 'definir_saldo') saida.fixos = saida.fixos.filter(f => f.valor > 0);
+    if (saida.consulta && saida.consulta.tipo === 'projecao') {
+      const c = saida.consulta, ok = d => /^\d{4}-\d{2}-\d{2}$/.test(d);
+      const fimMes = (() => { const d = new Date(hoje + 'T12:00:00Z'); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10); })();
+      if (!ok(c.fim) || c.fim < hoje) c.fim = fimMes;
+      c.inicio = hoje; c.titulo = (c.titulo || 'Projeção').trim().slice(0, 60);
+    } else if (saida.acao === 'consultar') {
       const c = saida.consulta, ok = d => /^\d{4}-\d{2}-\d{2}$/.test(d);
       if (!ok(c.fim) || c.fim > hoje) c.fim = hoje;
       if (!ok(c.inicio) || c.inicio > c.fim) { const d = new Date(c.fim + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 29); c.inicio = d.toISOString().slice(0, 10); }
