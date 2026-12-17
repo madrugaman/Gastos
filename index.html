@@ -653,7 +653,81 @@
     $('mic').classList.remove('ouvindo');
   }
 
+  // ---------- gravação + transcrição na nuvem (mais precisa que o reconhecimento do navegador) ----------
+  var gravacao = null, vozNuvemFalhou = false;
+  var podeGravar = !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  function pararGravacao() { if (gravacao && gravacao.rec.state !== 'inactive') gravacao.rec.stop(); }
+  function blobParaBase64(blob) {
+    return new Promise(function (ok, erro) {
+      var fr = new FileReader();
+      fr.onload = function () { ok(String(fr.result).split(',')[1] || ''); };
+      fr.onerror = erro; fr.readAsDataURL(blob);
+    });
+  }
+  function gravar() {
+    dica('Liberando o microfone…');
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      var tipo = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'].find(function (t) {
+        return MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t);
+      }) || '';
+      var rec = tipo ? new MediaRecorder(stream, { mimeType: tipo }) : new MediaRecorder(stream);
+      var partes = [], inicio = Date.now(), falou = false, ultimoSom = Date.now(), ctx = null, timer = null;
+      gravacao = { rec: rec };
+      rec.ondataavailable = function (e) { if (e.data && e.data.size) partes.push(e.data); };
+      rec.onstop = function () {
+        clearInterval(timer);
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        if (ctx) try { ctx.close(); } catch (e) {}
+        gravacao = null;
+        $('mic').classList.remove('ouvindo');
+        var blob = new Blob(partes, { type: rec.mimeType || tipo || 'audio/mp4' });
+        if (!falou && Date.now() - inicio < 1500 || blob.size < 1000) { dica('Não ouvi nada. Toque e fale de novo.', true); return; }
+        transcreverNaNuvem(blob);
+      };
+      // Para sozinho depois de ~1,5 s de silêncio (ou 20 s no total).
+      try {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        ctx = new AC();
+        var an = ctx.createAnalyser(); an.fftSize = 1024;
+        ctx.createMediaStreamSource(stream).connect(an);
+        var buf = new Uint8Array(an.fftSize);
+        timer = setInterval(function () {
+          an.getByteTimeDomainData(buf);
+          var max = 0; for (var i = 0; i < buf.length; i++) max = Math.max(max, Math.abs(buf[i] - 128));
+          if (max > 12) { falou = true; ultimoSom = Date.now(); }
+          if ((falou && Date.now() - ultimoSom > 1500) || Date.now() - inicio > 20000) pararGravacao();
+        }, 100);
+      } catch (e) { timer = setInterval(function () { if (Date.now() - inicio > 12000) pararGravacao(); }, 500); }
+      rec.start();
+      $('mic').classList.add('ouvindo');
+      dica('Ouvindo… fale e pare: eu entendo quando você terminar. (Ou toque de novo.)');
+    }).catch(function () {
+      dicaTeclado('O microfone não foi liberado. Permita o microfone para este site nos ajustes do navegador.');
+    });
+  }
+  function transcreverNaNuvem(blob) {
+    dica('Transcrevendo…');
+    var codigo = localStorage.getItem('gastos.codigo.v1') || '';
+    blobParaBase64(blob).then(function (b64) {
+      return fetch('api/ouvir', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-codigo': codigo },
+        body: JSON.stringify({ audio: b64, mediaType: blob.type }) });
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw j; return j; });
+    }).then(function (j) {
+      if (!j.texto) { dica('Não entendi o áudio. Tente de novo.', true); return; }
+      $('frase').value = j.texto;
+      registrar(j.texto);
+    }).catch(function (e) {
+      // Sem a transcrição da nuvem: volta para o reconhecimento do próprio aparelho.
+      vozNuvemFalhou = true;
+      dica('A transcrição melhorada não funcionou' + (e && e.erro ? ' (' + e.erro + (e.status ? ' ' + e.status : '') + ')' : '') +
+        '. Toque no microfone de novo para usar o reconhecimento do aparelho.', true);
+    });
+  }
+
   $('mic').addEventListener('click', function () {
+    if (gravacao) { pararGravacao(); return; }
+    if (podeGravar && !vozNuvemFalhou && !(ouvindo && rec)) { gravar(); return; }
     if (!SR) { dicaTeclado('Este navegador não deixa o app ouvir.'); $('frase').focus(); return; }
     if (ouvindo && rec) { rec.stop(); return; }
     if (ehPC && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
