@@ -637,7 +637,14 @@
   function dicaPadrao() {
     if (historico.length) { dica(historico[historico.length - 1].texto + ' (toque no microfone para responder)'); return; }
     $('dica').classList.remove('erro'); $('dica').innerHTML = 'Toque e fale, por exemplo:<br>“gastei 35 reais no almoço”'; }
+  var ehIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var ehPC = !ehIOS && !/Android/i.test(navigator.userAgent);
+  function dicaPC(motivo) {
+    dica(motivo + ' No computador, use o Google Chrome. Ou clique no campo abaixo e aperte Windows + H para ditar.', true);
+    $('frase').focus();
+  }
   function dicaTeclado(motivo) {
+    if (ehPC) return dicaPC(motivo);
     dica(motivo + ' Dica: toque no campo abaixo e use o microfone do teclado do iPhone.', true);
   }
 
@@ -649,6 +656,21 @@
   $('mic').addEventListener('click', function () {
     if (!SR) { dicaTeclado('Este navegador não deixa o app ouvir.'); $('frase').focus(); return; }
     if (ouvindo && rec) { rec.stop(); return; }
+    if (ehPC && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      // No computador, pede o microfone antes: alguns navegadores não mostram o pedido sozinhos.
+      dica('Liberando o microfone…');
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        comecarOuvir();
+      }).catch(function () {
+        dicaPC('O navegador não liberou o microfone. Clique no cadeado ao lado do endereço e permita o microfone.');
+      });
+      return;
+    }
+    comecarOuvir();
+  });
+
+  function comecarOuvir() {
     rec = new SR();
     rec.lang = 'pt-BR';
     rec.interimResults = true;
@@ -681,8 +703,16 @@
       if (!jaRegistrou && textoFalado) { jaRegistrou = true; registrar(textoFalado); }
       else if (!jaRegistrou && !$('dica').classList.contains('erro')) dicaPadrao();
     };
-    try { rec.start(); } catch (e) { pararOuvir(); dicaTeclado('Não consegui ligar o microfone.'); }
-  });
+    try { rec.start(); } catch (e) { pararOuvir(); dicaTeclado('Não consegui ligar o microfone.'); return; }
+    // Alguns navegadores (Brave, Edge, Opera) aceitam o pedido mas nunca começam a ouvir.
+    var esteRec = rec;
+    setTimeout(function () {
+      if (rec === esteRec && !ouvindo && !jaRegistrou && !textoFalado) {
+        try { esteRec.abort(); } catch (e) {}
+        dicaTeclado('O reconhecimento de voz deste navegador não respondeu.');
+      }
+    }, 4000);
+  }
 
   // ---------- lista ----------
   function desenhar() {
