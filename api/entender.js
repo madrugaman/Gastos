@@ -81,6 +81,8 @@ Escolha a acao:
   consulta.tipo: "maiores" para maior/maiores gastos; "por_categoria" para "em que eu mais gasto"/"onde gasto mais"; "comparar" para comparar dois períodos (ponha o segundo período em comparar_inicio e comparar_fim); senão "total".
   Em "resposta" diga só algo curto como "Vou ver."
 - "definir_fixos": a pessoa informa algo que se repete TODO MÊS: renda ("meu salário é 5 mil e cai dia 5", "ganho 800 de freela todo dia 20") ou gasto fixo ("aluguel 1500 todo dia 10", "pago Netflix 55,90 por mês"). Ponha cada um em "fixos": tipo "renda" ou "gasto", descricao curta ("Salário", "Aluguel"), valor em reais, categoria (para renda use "Outros"), dia do mês (1 a 31; se não disser, use 1), e "ate": o último mês em que ele acontece, no formato AAAA-MM, quando a pessoa disser que tem fim ("até março do ano que vem" = o março seguinte; "por mais 3 meses" = conte a partir deste mês; "parcela de 200 em 5 vezes" = 5 meses a partir deste); sem fim, "". Em "resposta" confirme curto, dizendo até quando, se tiver fim. Um gasto de uma vez só NÃO é fixo: use "registrar".
+  Salário, pró-labore, aposentadoria, pensão, bolsa e aluguel recebido são SEMPRE renda fixa que se repete todo mês, sem fim ("ate" = ""), mesmo que a pessoa fale só deste mês ("esse mês recebo 4 mil dia 15"). Só ponha fim quando ela disser claramente ("até março", "por mais 3 meses", "meu contrato acaba em junho").
+  Se não der para saber se uma entrada de dinheiro se repete todo mês (ex.: "vou receber 2 mil de um freela dia 20", "recebo 500 de bônus"), use acao "perguntar": "Essa renda de R$ 2.000 cai todo mês ou é só desta vez?". Se for só desta vez, crie a renda com "ate" igual ao mês em que ela cai (assim entra só uma vez na projeção). Se cair todo mês, "ate" = "".
   Vários dias no mesmo mês: crie UM item para cada dia. "2 mil no dia 15 e 2 mil no dia 30" = dois itens de 2000 (dia 15 e dia 30).
   Se a pessoa disser um valor e vários dias sem deixar claro se é o valor de cada dia ou o total dividido ("ganho 5 mil no dia 15 e no dia 30"), use acao "perguntar": "São 5 mil em cada dia, ou 5 mil no total, metade em cada dia?". Quando ela responder, crie os itens.
   O ditado do iPhone às vezes escreve números como horário: "dia 15h02, mil" quer dizer "dia 15 e 2 mil"; "15h" quer dizer "dia 15". Nunca trate como horário.
@@ -218,10 +220,13 @@ export default async function handler(req, res) {
       }
     }
     if (saida.acao === 'registrar' && !saida.gastos.length) saida.acao = 'perguntar';
+    const conversa = messages.map(m => m.content).join(' ');
+    const temFim = /\bat[ée]\b|por mais|vezes|parcela|meses|termina|acaba|[uú]ltim[oa]|fim\b|desta vez|dessa vez|uma vez|s[oó] (esse|este|nesse|neste)/i.test(conversa);
     saida.fixos = (saida.fixos || []).map(f => ({
       ...f, descricao: (f.descricao || '').trim().slice(0, 60),
       valor: Math.round(Math.max(0, f.valor) * 100) / 100, dia: Math.max(1, Math.min(31, f.dia || 1)),
-      ate: /^\d{4}-\d{2}$/.test(f.ate || '') && f.ate >= hoje.slice(0, 7) ? f.ate : '',
+      // Só aceita data de fim quando a frase (ou a conversa) fala de fim; evita salário "só deste mês".
+      ate: /^\d{4}-\d{2}$/.test(f.ate || '') && f.ate >= hoje.slice(0, 7) && temFim ? f.ate : '',
     })).filter(f => f.descricao);
     if (saida.acao === 'definir_fixos' && !saida.fixos.some(f => f.valor > 0)) saida.acao = 'perguntar';
     if (saida.acao === 'remover_fixo' && !saida.fixos.length) saida.acao = 'perguntar';
