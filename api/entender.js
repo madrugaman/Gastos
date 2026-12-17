@@ -1,9 +1,10 @@
 // Recebe a frase falada e pede para a IA (Claude Haiku) entender o gasto.
 // A chave da IA fica só aqui no servidor (variável ANTHROPIC_API_KEY na Vercel).
-// APP_CODIGO é uma senha simples para que estranhos não usem o seu crédito.
+// Só quem tem conta usa a IA, com limite diário por pessoa (LIMITE_IA_DIA).
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
+import { exigirConta } from './_comum.js';
 
 export const MOEDAS = ['BRL', 'EUR', 'USD', 'GBP', 'CHF', 'ARS', 'CLP', 'UYU', 'MXN', 'CAD', 'AUD', 'JPY'];
 export const CATEGORIAS = ['Alimentação', 'Mercado', 'Transporte', 'Casa', 'Saúde', 'Lazer', 'Compras', 'Educação', 'Cuidados pessoais', 'Outros'];
@@ -151,11 +152,8 @@ function lerCorpo(req) {
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ erro: 'use POST' });
 
-  const codigo = (process.env.APP_CODIGO || process.env.CODIGO_APP || '').trim(); // aceita os dois nomes
-  if (!codigo) return res.status(500).json({ erro: 'sem-codigo' });
   if (!process.env.ANTHROPIC_API_KEY) return res.status(500).json({ erro: 'sem-chave' });
-  const recebido = String(req.headers['x-codigo'] || '').trim();
-  if (recebido.toLowerCase() !== codigo.toLowerCase()) return res.status(401).json({ erro: 'codigo' });
+  if (!(await exigirConta(req, res))) return;
 
   const corpo = lerCorpo(req);
   const frase = arrumarDitado(String(corpo.frase || '').slice(0, 500).trim());

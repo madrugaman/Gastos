@@ -1,3 +1,4 @@
+import { exigirConta } from './_comum.js';
 // Transcreve o áudio gravado no app usando o AI Gateway da Vercel.
 // Autentica com o token OIDC que a Vercel entrega a cada chamada (sem chave nova).
 const MODELO = process.env.MODELO_VOZ || 'openai/gpt-4o-mini-transcribe';
@@ -50,9 +51,7 @@ async function transcrever(token, audio, mediaType, comOpcoes) {
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ erro: 'use POST' });
-  const codigo = (process.env.APP_CODIGO || process.env.CODIGO_APP || '').trim();
-  const recebido = String(req.headers['x-codigo'] || '').trim();
-  if (!codigo || recebido.toLowerCase() !== codigo.toLowerCase()) return res.status(401).json({ erro: 'codigo' });
+  if (!(await exigirConta(req, res))) return;
 
   const groq = (process.env.GROQ_API_KEY || '').trim();
   const token = process.env.AI_GATEWAY_API_KEY || req.headers['x-vercel-oidc-token'] || process.env.VERCEL_OIDC_TOKEN;

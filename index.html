@@ -136,7 +136,36 @@
   #painel .acoes .btn { flex: 1; height: 48px; }
 </style>
 </head>
+<style>
+  #login { position: fixed; inset: 0; background: var(--fundo); z-index: 50; display: none; padding: 40px 22px; overflow: auto; }
+  #login.on { display: block; }
+  #login .caixa { max-width: 380px; margin: 0 auto; }
+  #login h1 { font-size: 30px; margin: 0 0 4px; }
+  #login p { color: var(--suave); margin: 0 0 18px; font-size: 15px; }
+  #login label { display: block; font-size: 13px; color: var(--suave); margin: 14px 0 4px; }
+  #login input { width: 100%; font-size: 17px; padding: 12px; border-radius: 12px; border: 1px solid var(--linha); background: var(--cartao); color: var(--texto); box-sizing: border-box; }
+  #login .btn { width: 100%; height: 50px; margin-top: 20px; }
+  #login .troca { display: block; margin: 16px auto 0; background: none; border: 0; color: var(--verde); font-size: 15px; }
+  #loginMsg { color: var(--vermelho); font-size: 14px; min-height: 20px; margin-top: 12px; }
+</style>
 <body>
+  <div id="login" role="dialog" aria-modal="true"><div class="caixa">
+    <h1>Gastos</h1>
+    <p id="loginSub">Entre na sua conta.</p>
+    <form id="loginForm" autocomplete="on">
+      <label for="lgNome">Nome de usuário</label>
+      <input id="lgNome" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="ex.: mateus">
+      <label for="lgSenha">Senha</label>
+      <input id="lgSenha" name="password" type="password" autocomplete="current-password">
+      <div id="lgConviteBox" style="display:none">
+        <label for="lgConvite">Código de convite</label>
+        <input id="lgConvite" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="peça para quem te convidou">
+      </div>
+      <button class="btn" id="lgBotao" type="submit">Entrar</button>
+    </form>
+    <div id="loginMsg"></div>
+    <button class="troca" id="lgTroca" type="button">Não tenho conta: criar conta</button>
+  </div></div>
   <header>
     <h1>Gastos</h1>
     <div class="total">Este mês: <b id="totalMes">R$ 0,00</b></div>
@@ -193,7 +222,7 @@
 
   <div class="rodape">
     <button id="exportar" type="button">Exportar planilha (cópia de segurança)</button><br>
-    <button id="trocarCodigo" type="button">Trocar código do app</button>
+    <button id="sairConta" type="button">Sair da conta</button>
     <div id="nuvem" style="font-size:13px;color:var(--suave);margin-top:6px"></div>
   </div>
 
@@ -258,6 +287,9 @@
   var fixos = ler(CHAVE_FIXOS, []);   // renda e gastos que se repetem todo mês
   var aprendido = ler(CHAVE_APRENDIDO, {});
   var CHAVE_SALDO = 'gastos.saldo.v1';
+  var CHAVE_SESSAO = 'gastos.sessao.v1', CHAVE_DONO = 'gastos.dono.v1';
+  function sessao() { return localStorage.getItem(CHAVE_SESSAO) || ''; }
+  function cab() { return { 'x-sessao': sessao() }; }
   var saldo = ler(CHAVE_SALDO, null);   // { valor, quando (data e hora), mod }
   var desfazer = null, timerAviso = null, editandoId = null, ultimosNovos = [];
 
@@ -305,12 +337,12 @@
   var nuvem = { estado: 'local', timer: null, rodando: false, denovo: false };
   function statusNuvem(txt) { var el = $('nuvem'); if (el) el.textContent = txt; }
   function sincronizar() {
-    var codigo = localStorage.getItem('gastos.codigo.v1');
-    if (!codigo || nuvem.estado === 'sem-banco') return;
+    if (!sessao() || nuvem.estado === 'sem-banco') return;
     if (nuvem.rodando) { nuvem.denovo = true; return; }
     nuvem.rodando = true;
-    var h = { 'x-codigo': codigo };
+    var h = cab();
     fetch('api/dados', { headers: h }).then(function (r) {
+      if (r.status === 401) { pedirLogin('Sua sessão acabou. Entre de novo.'); throw 'sessao'; }
       if (r.status === 404 || r.status === 501) { nuvem.estado = 'sem-banco'; throw 'sem-banco'; }
       if (!r.ok) throw 'erro';
       return r.json();
@@ -322,7 +354,7 @@
     }).then(function (r) {
       if (!r.ok) throw 'erro';
       nuvem.estado = 'ok';
-      statusNuvem('☁️ Copiado na nuvem às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
+      statusNuvem('☁️ Conta “' + (localStorage.getItem(CHAVE_DONO) || '') + '” · copiado na nuvem às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
     }).catch(function (e) {
       statusNuvem(e === 'sem-banco' ? '📱 Guardado só neste iPhone' : '⚠️ Sem internet ou nuvem fora do ar. Guardado neste iPhone; tento de novo depois.');
     }).then(function () {
@@ -530,11 +562,10 @@
     var p = ymd.split('-'); return new Date(+p[0], +p[1] - 1, +p[2], 12, 0, 0).toISOString();
   }
 
-  function perguntarIA(frase, tentouCodigo) {
-    var codigo = localStorage.getItem(CHAVE_CODIGO) || '';
+  function perguntarIA(frase) {
     return fetch('api/entender', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-codigo': codigo },
+      headers: Object.assign({ 'Content-Type': 'application/json' }, cab()),
       body: JSON.stringify({
         frase: frase, historico: historico, hoje: diaLocal(new Date().toISOString()),
         eventos: eventos.map(function (e) { return e.nome; }),
@@ -543,17 +574,13 @@
         fixos: fixos.map(function (f) { return f.descricao + ' (' + (f.tipo === 'renda' ? 'renda' : 'gasto') + ', ' + reais(f.valor) + ', dia ' + f.dia + (f.ate ? ', até ' + f.ate : '') + ')'; })
       })
     }).then(function (resp) {
-      if (resp.status === 401 && !tentouCodigo) {
-        var novo = window.prompt('Digite o código do app (o que você colocou na Vercel):', '');
-        if (novo) { localStorage.setItem(CHAVE_CODIGO, novo.trim()); return perguntarIA(frase, true); }
-        throw { motivo: 'Sem o código, a IA não funciona.' };
-      }
       if (resp.status === 404) throw { motivo: '' };   // sem servidor de IA (ex.: GitHub Pages)
-      if (resp.status === 401) { localStorage.removeItem(CHAVE_CODIGO); throw { motivo: 'Código do app errado. Na próxima frase ele pede de novo.' }; }
+      if (resp.status === 401) { pedirLogin('Sua sessão acabou. Entre de novo.'); throw { motivo: 'Entre na sua conta para usar a IA.' }; }
       if (!resp.ok) {
         return resp.json().catch(function () { return {}; }).then(function (j) {
           var MOTIVOS = {
-            'sem-codigo': 'Falta a variável APP_CODIGO na Vercel.',
+            'cota': 'Você chegou ao limite de uso da IA por hoje.',
+            'sem-banco': 'O banco de dados da Vercel não está ligado.',
             'sem-chave': 'Falta a variável ANTHROPIC_API_KEY na Vercel.',
             'chave': 'A chave da IA não foi aceita.',
             'credito': 'A conta da IA está sem crédito.',
@@ -749,21 +776,14 @@
     dica('Transcrevendo…');
     var b64salvo;
     function enviar() {
-      var codigo = localStorage.getItem('gastos.codigo.v1') || '';
-      return fetch('api/ouvir', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-codigo': codigo },
+      return fetch('api/ouvir', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, cab()),
         body: JSON.stringify({ audio: b64salvo, mediaType: blob.type }) });
     }
     blobParaBase64(blob).then(function (b64) {
       b64salvo = b64;
       return enviar();
     }).then(function (r) {
-      if (r.status !== 401) return r;
-      // Código do app não está salvo neste aparelho (ou está diferente): pede e tenta de novo.
-      var novo = window.prompt('Digite o código do app (o que você colocou na Vercel):', '');
-      if (!novo) return r;
-      localStorage.setItem('gastos.codigo.v1', novo.trim());
-      return enviar();
-    }).then(function (r) {
+      if (r.status === 401) pedirLogin('Sua sessão acabou. Entre de novo.');
       return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw j; return j; });
     }).then(function (j) {
       if (!j.texto) { dica('Não entendi o áudio. Tente de novo.', true); return; }
@@ -772,7 +792,7 @@
     }).catch(function (e) {
       // Sem a transcrição da nuvem: volta para o reconhecimento do próprio aparelho.
       vozNuvemFalhou = true;
-      if (e && e.erro === 'codigo') { localStorage.removeItem('gastos.codigo.v1'); dica('O código do app não foi aceito. Na próxima vez ele pede de novo. Por agora, toque no microfone para usar o reconhecimento do aparelho.', true); return; }
+      if (e && e.erro === 'cota') { dica('Você chegou ao limite de uso da IA por hoje. Dá para digitar, que eu anoto pelo modo simples.', true); return; }
       dica('A transcrição melhorada não funcionou' + (e && e.erro ? ' (' + e.erro + (e.status ? ' ' + e.status : '') + ')' : '') +
         '. Toque no microfone de novo para usar o reconhecimento do aparelho.', true);
     });
@@ -1169,12 +1189,58 @@
     });
   });
 
-  $('trocarCodigo').addEventListener('click', function () {
-    var novo = window.prompt('Digite o código do app (o que você colocou na Vercel):', '');
-    if (novo === null) return;
-    if (novo.trim()) localStorage.setItem(CHAVE_CODIGO, novo.trim()); else localStorage.removeItem(CHAVE_CODIGO);
-    avisar('Código guardado. Fale um gasto para testar.', null);
-    nuvem.estado = 'local'; sincronizar();
+  // ---------- contas ----------
+  function limparAparelho() {
+    [CHAVE, CHAVE_APRENDIDO, CHAVE_EVENTOS, CHAVE_ATIVO, CHAVE_FIXOS, CHAVE_SALDO, CHAVE_APAGADOS, CHAVE_FOTO, CHAVE_CODIGO, CHAVE_SESSAO, CHAVE_DONO]
+      .forEach(function (k) { localStorage.removeItem(k); });
+  }
+  $('sairConta').addEventListener('click', function () {
+    if (!window.confirm('Sair da conta? Seus gastos ficam guardados na nuvem e voltam quando você entrar de novo.')) return;
+    var h = cab();
+    // última cópia antes de limpar este aparelho
+    fetch('api/dados', { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, h),
+      body: JSON.stringify({ gastos: gastos, eventos: eventos, fixos: fixos, saldo: saldo, aprendido: aprendido, apagados: apagados }) })
+      .catch(function () {}).then(function () {
+        return fetch('api/conta', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, h), body: JSON.stringify({ acao: 'sair' }) }).catch(function () {});
+      }).then(function () { limparAparelho(); location.reload(); });
+  });
+  var criando = false;
+  function modoLogin(criar) {
+    criando = criar;
+    $('lgConviteBox').style.display = criar ? '' : 'none';
+    $('lgBotao').textContent = criar ? 'Criar conta' : 'Entrar';
+    $('loginSub').textContent = criar ? 'Crie sua conta. Seus gastos ficam só nela.' : 'Entre na sua conta.';
+    $('lgTroca').textContent = criar ? 'Já tenho conta: entrar' : 'Não tenho conta: criar conta';
+    $('lgSenha').setAttribute('autocomplete', criar ? 'new-password' : 'current-password');
+    $('loginMsg').textContent = '';
+  }
+  function pedirLogin(msg) {
+    localStorage.removeItem(CHAVE_SESSAO);
+    modoLogin(false); $('loginMsg').textContent = msg || '';
+    $('lgNome').value = localStorage.getItem(CHAVE_DONO) || '';
+    $('login').classList.add('on');
+  }
+  $('lgTroca').addEventListener('click', function () { modoLogin(!criando); });
+  $('loginForm').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var nome = $('lgNome').value.trim().toLowerCase(), senha = $('lgSenha').value;
+    var ERROS = { nome: 'Use de 3 a 20 letras ou números, sem espaço (pode usar . _ -).', senha: 'A senha precisa ter pelo menos 4 caracteres.',
+      convite: 'Código de convite errado.', existe: 'Esse nome já existe. Escolha outro ou entre.', errado: 'Nome ou senha errados.',
+      tentativas: 'Muitas tentativas. Espere uma hora e tente de novo.', 'sem-banco': 'O banco de dados não está ligado na Vercel.' };
+    $('loginMsg').textContent = ''; $('lgBotao').disabled = true;
+    fetch('api/conta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ acao: criando ? 'criar' : 'entrar', nome: nome, senha: senha, convite: $('lgConvite').value }) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw j; return j; }); })
+      .then(function (j) {
+        var dono = localStorage.getItem(CHAVE_DONO);
+        // Dados de outra pessoa neste aparelho: limpa antes. Dados sem dono (de antes das contas): junta na conta.
+        if (dono && dono !== j.nome) limparAparelho();
+        localStorage.removeItem(CHAVE_CODIGO);
+        localStorage.setItem(CHAVE_SESSAO, j.sessao); localStorage.setItem(CHAVE_DONO, j.nome);
+        location.reload();
+      })
+      .catch(function (e) { $('loginMsg').textContent = ERROS[e && e.erro] || 'Não deu certo agora. Confira a internet e tente de novo.'; })
+      .then(function () { $('lgBotao').disabled = false; });
   });
 
   // ---------- exportar ----------
@@ -1201,6 +1267,7 @@
   lancarFixos();
   desenhar();
   if (!foto) { foto = tirarFoto(); localStorage.setItem(CHAVE_FOTO, JSON.stringify(foto)); }
+  if (!sessao()) pedirLogin('');
   sincronizar();
   document.addEventListener('visibilitychange', function () { if (!document.hidden) sincronizar(); });
 })();

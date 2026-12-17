@@ -1,42 +1,20 @@
-// Cópia dos gastos na nuvem (Upstash Redis, criado pela Vercel).
-// GET devolve a cópia guardada; PUT guarda uma nova. Protegido pelo código do app.
-import { createHash } from 'node:crypto';
+// Cópia dos gastos na nuvem, separada por conta (Upstash Redis, criado pela Vercel).
+// GET devolve a cópia guardada; PUT guarda uma nova. Precisa estar logado.
+import { redis, lerCorpo, quemE, temBanco } from './_comum.js';
 
-const URL_REDIS = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-const TOKEN_REDIS = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
 const LIMITE = 2_000_000; // ~2 MB, muito acima de anos de gastos
 
-async function redis(comando) {
-  const r = await fetch(URL_REDIS, {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + TOKEN_REDIS, 'Content-Type': 'application/json' },
-    body: JSON.stringify(comando),
-    signal: AbortSignal.timeout(8000),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.error) throw new Error(j.error || 'redis ' + r.status);
-  return j.result;
-}
-
-function lerCorpo(req) {
-  if (req.body && typeof req.body === 'object') return req.body;
-  try { return JSON.parse(req.body || '{}'); } catch (e) { return null; }
-}
-
 export default async function handler(req, res) {
-  const codigo = (process.env.APP_CODIGO || process.env.CODIGO_APP || '').trim();
-  if (!codigo) return res.status(500).json({ erro: 'sem-codigo' });
-  const recebido = String(req.headers['x-codigo'] || '').trim();
-  if (recebido.toLowerCase() !== codigo.toLowerCase()) return res.status(401).json({ erro: 'codigo' });
-  if (!URL_REDIS || !TOKEN_REDIS) return res.status(501).json({ erro: 'sem-banco' });
-
-  // A chave no banco é derivada do código, sem guardar o código em si.
-  const chave = 'gastos:' + createHash('sha256').update(codigo.toLowerCase()).digest('hex').slice(0, 32);
+  if (!temBanco()) return res.status(501).json({ erro: 'sem-banco' });
+  let nome;
+  try { nome = await quemE(req); } catch (e) { return res.status(502).json({ erro: 'banco' }); }
+  if (!nome) return res.status(401).json({ erro: 'sessao' });
+  const chave = 'gastos:u:' + nome;
 
   try {
     if (req.method === 'GET') {
       const valor = await redis(['GET', chave]);
-      return res.status(200).json({ dados: valor ? JSON.parse(valor) : null });
+      return res.status(200).json({ nome, dados: valor ? JSON.parse(valor) : null });
     }
     if (req.method === 'PUT') {
       const corpo = lerCorpo(req);
