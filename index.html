@@ -707,10 +707,22 @@
   }
   function transcreverNaNuvem(blob) {
     dica('Transcrevendo…');
-    var codigo = localStorage.getItem('gastos.codigo.v1') || '';
-    blobParaBase64(blob).then(function (b64) {
+    var b64salvo;
+    function enviar() {
+      var codigo = localStorage.getItem('gastos.codigo.v1') || '';
       return fetch('api/ouvir', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-codigo': codigo },
-        body: JSON.stringify({ audio: b64, mediaType: blob.type }) });
+        body: JSON.stringify({ audio: b64salvo, mediaType: blob.type }) });
+    }
+    blobParaBase64(blob).then(function (b64) {
+      b64salvo = b64;
+      return enviar();
+    }).then(function (r) {
+      if (r.status !== 401) return r;
+      // Código do app não está salvo neste aparelho (ou está diferente): pede e tenta de novo.
+      var novo = window.prompt('Digite o código do app (o que você colocou na Vercel):', '');
+      if (!novo) return r;
+      localStorage.setItem('gastos.codigo.v1', novo.trim());
+      return enviar();
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw j; return j; });
     }).then(function (j) {
@@ -720,6 +732,7 @@
     }).catch(function (e) {
       // Sem a transcrição da nuvem: volta para o reconhecimento do próprio aparelho.
       vozNuvemFalhou = true;
+      if (e && e.erro === 'codigo') { localStorage.removeItem('gastos.codigo.v1'); dica('O código do app não foi aceito. Na próxima vez ele pede de novo. Por agora, toque no microfone para usar o reconhecimento do aparelho.', true); return; }
       dica('A transcrição melhorada não funcionou' + (e && e.erro ? ' (' + e.erro + (e.status ? ' ' + e.status : '') + ')' : '') +
         '. Toque no microfone de novo para usar o reconhecimento do aparelho.', true);
     });
