@@ -78,6 +78,9 @@ Escolha a acao:
   consulta.tipo: "maiores" para maior/maiores gastos; "por_categoria" para "em que eu mais gasto"/"onde gasto mais"; "comparar" para comparar dois períodos (ponha o segundo período em comparar_inicio e comparar_fim); senão "total".
   Em "resposta" diga só algo curto como "Vou ver."
 - "definir_fixos": a pessoa informa algo que se repete TODO MÊS: renda ("meu salário é 5 mil e cai dia 5", "ganho 800 de freela todo dia 20") ou gasto fixo ("aluguel 1500 todo dia 10", "pago Netflix 55,90 por mês"). Ponha cada um em "fixos": tipo "renda" ou "gasto", descricao curta ("Salário", "Aluguel"), valor em reais, categoria (para renda use "Outros"), dia do mês (1 a 31; se não disser, use 1). Em "resposta" confirme curto. Um gasto de uma vez só NÃO é fixo: use "registrar".
+  Vários dias no mesmo mês: crie UM item para cada dia. "2 mil no dia 15 e 2 mil no dia 30" = dois itens de 2000 (dia 15 e dia 30).
+  Se a pessoa disser um valor e vários dias sem deixar claro se é o valor de cada dia ou o total dividido ("ganho 5 mil no dia 15 e no dia 30"), use acao "perguntar": "São 5 mil em cada dia, ou 5 mil no total, metade em cada dia?". Quando ela responder, crie os itens.
+  O ditado do iPhone às vezes escreve números como horário: "dia 15h02, mil" quer dizer "dia 15 e 2 mil"; "15h" quer dizer "dia 15". Nunca trate como horário.
 - "remover_fixo": a pessoa diz que um fixo acabou ("cancelei a Netflix", "não pago mais academia"). Ponha em "fixos" um item com a descricao dele (valor 0, dia 1, tipo certo).
   Fixos já cadastrados: ${fixosTxt}.
 - Para perguntas como "quanto sobra esse mês?", "como estou esse mês?", "vou fechar no azul?": acao "consultar" com consulta.tipo "saldo_mes" e o período do mês perguntado.
@@ -123,6 +126,15 @@ function obterCliente() {
   return cliente;
 }
 
+// O ditado do iPhone às vezes transforma números em horário: "dia 15 e 2 mil" vira "dia 15h02, mil".
+export function arrumarDitado(t) {
+  return t
+    .replace(/\b(\d{1,2})h0?(\d{1,3})\s*,?\s*(mil|reais|real|conto|euros?|d[oó]lares?)\b/gi, '$1 e $2 $3')
+    .replace(/\b(dia|dias)\s+(\d{1,2})h(\d{2})\b/gi, '$1 $2 e $3')
+    .replace(/\b(dia|dias)\s+(\d{1,2})h\b/gi, '$1 $2')
+    .replace(/\b(\d{1,2}):(\d{2})\s*,?\s*(mil)\b/gi, '$1 e $2 $3');
+}
+
 function lerCorpo(req) {
   if (req.body && typeof req.body === 'object') return req.body;
   try { return JSON.parse(req.body || '{}'); } catch (e) { return {}; }
@@ -138,7 +150,7 @@ export default async function handler(req, res) {
   if (recebido.toLowerCase() !== codigo.toLowerCase()) return res.status(401).json({ erro: 'codigo' });
 
   const corpo = lerCorpo(req);
-  const frase = String(corpo.frase || '').slice(0, 500).trim();
+  const frase = arrumarDitado(String(corpo.frase || '').slice(0, 500).trim());
   if (!frase) return res.status(400).json({ erro: 'vazio' });
 
   const hojeServidor = new Date().toISOString().slice(0, 10);

@@ -567,9 +567,16 @@
       } else if (r.acao === 'definir_fixos') {
         historico = []; $('frase').value = '';
         var mesAtual = mesDe(diaLocal(new Date().toISOString()));
-        (r.fixos || []).forEach(function (x) {
-          var f = acharFixo(x.descricao);
-          if (f && f.tipo === x.tipo) { f.valor = x.valor; f.dia = x.dia; f.categoria = x.categoria; }
+        var novos = r.fixos || [];
+        novos.forEach(function (x) {
+          var k = chaveDesc(x.descricao);
+          var mesmoNome = fixos.filter(function (f) { return f.tipo === x.tipo && chaveDesc(f.descricao) === k; });
+          var repetidos = novos.filter(function (y) { return chaveDesc(y.descricao) === k; }).length;
+          // mesmo nome e mesmo dia: atualiza; um só com esse nome e um só falado: atualiza (mudou valor ou dia)
+          var f = mesmoNome.find(function (z) { return z.dia === x.dia; }) ||
+                  (mesmoNome.length === 1 && repetidos === 1 ? mesmoNome[0] : (repetidos === 1 && !mesmoNome.length ? acharFixo(x.descricao) : null));
+          if (f && f.tipo !== x.tipo) f = null;
+          if (f) { f.valor = x.valor; f.dia = x.dia; f.categoria = x.categoria; }
           else fixos.push({ id: novoId(), tipo: x.tipo, descricao: x.descricao, valor: x.valor, categoria: x.categoria, dia: x.dia, desde: mesAtual });
         });
         salvarTudo(); lancarFixos(); desenhar();
@@ -577,7 +584,11 @@
       } else if (r.acao === 'remover_fixo') {
         historico = []; $('frase').value = '';
         var tirados = [];
-        (r.fixos || []).forEach(function (x) { var f = acharFixo(x.descricao); if (f) { tirados.push(f); fixos.splice(fixos.indexOf(f), 1); } });
+        (r.fixos || []).forEach(function (x) {
+          var f = acharFixo(x.descricao); if (!f) return;
+          var k = chaveDesc(f.descricao);
+          fixos.filter(function (z) { return chaveDesc(z.descricao) === k; }).forEach(function (z) { tirados.push(z); fixos.splice(fixos.indexOf(z), 1); });
+        });
         salvarTudo(); desenhar();
         if (tirados.length) {
           dica('Tirei ' + tirados.map(function (f) { return f.descricao; }).join(', ') + ' dos fixos. Os meses passados continuam na lista.');
