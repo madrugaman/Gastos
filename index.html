@@ -69,6 +69,11 @@
   .rodape { margin-top: 28px; text-align: center; }
   .rodape button { background: none; border: 0; color: var(--verde); font-size: 15px; padding: 10px; }
 
+  #alertas .alerta { margin-top: 10px; background: #fff4dc; color: #6b4a00; border-radius: 14px; padding: 10px 12px; display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 1.35; cursor: pointer; }
+  #alertas .alerta.alto { background: #fde8e6; color: #8a1c12; }
+  #alertas .alerta span { flex: 1; }
+  #alertas .alerta button { background: none; border: 0; color: inherit; font-size: 18px; line-height: 1; padding: 0 2px; opacity: .6; }
+  @media (prefers-color-scheme: dark) { #alertas .alerta { background: #3d3214; color: #f3d98b; } #alertas .alerta.alto { background: #43201c; color: #f6b3aa; } }
   #faixa { display: none; margin-top: 14px; background: var(--verde-claro); border-radius: 14px; padding: 12px 14px; align-items: center; gap: 10px; }
   #faixa.on { display: flex; }
   #faixa .txt { flex: 1; font-size: 14px; line-height: 1.35; }
@@ -180,6 +185,7 @@
     <div class="barra"><i id="barSaiu"></i><i class="p" id="barFalta"></i></div>
     <div class="lin" style="margin-top:6px"><span id="mesSaiu"></span><span id="mesRenda"></span></div>
     <div class="lin" id="mesProjLin" style="margin-top:6px;display:none"><span>Na conta no fim do mês</span><b id="mesProj"></b></div></div>
+  <div id="alertas"></div>
   <div id="faixa"><div class="txt" id="faixaTxt"></div><button id="faixaVer" type="button">Ver</button><button id="faixaFim" type="button">Encerrar</button></div>
 
   <section class="falar">
@@ -577,6 +583,88 @@
     $('pevAtivar').style.display = 'none'; $('pevApagar').style.display = 'none';
     $('fundo').classList.add('on'); $('pEvento').classList.add('on');
   }
+  // ---------- alertas (etapa 5) ----------
+  var CHAVE_VISTOS = 'gastos.alertasVistos.v1';
+  var vistos = ler(CHAVE_VISTOS, {});
+  function mesesEntre(a, b) { return (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7)); }
+  function mediaDiaADia() {   // média dos gastos do dia a dia nos últimos 3 meses fechados que têm gastos
+    var hoje = new Date(), n = 0, soma = 0;
+    for (var i = 1; i <= 3; i++) {
+      var d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1), m = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      var t = totalDe(gastos.filter(function (g) { return !g.fixo && mesDe(diaLocal(g.data)) === m; }));
+      if (t > 0) { n++; soma += t; }
+    }
+    return n ? soma / n : 0;
+  }
+  function calcularAlertas() {
+    var lista = [], agora = new Date(), hoje = diaLocal(agora.toISOString()), mes = mesDe(hoje);
+    var temRenda = fixos.some(function (f) { return f.tipo === 'renda' && valeNoMes(f, mes); });
+    var abrirMes = function () { responderConsulta({ titulo: 'Seu mês', inicio: mes + '-01', fim: hoje, categorias: [], busca: '', evento: '', tipo: 'saldo_mes' }); };
+    if (temRenda) {
+      var nm = numerosDoMes(mes);
+      if (nm.sobra < 0) lista.push({ chave: 'mes-' + mes, alto: true, acao: abrirMes,
+        texto: 'Este mês vai faltar ' + reais(-nm.sobra) + ': os gastos e os fixos já passam da sua renda.' });
+    }
+    if (saldo) {
+      var pj = projetar(fimDoMes(hoje));
+      if (pj.final < 0) lista.push({ chave: 'saldo-' + mes, alto: true,
+        acao: function () { responderConsulta({ titulo: 'Projeção do mês', inicio: hoje, fim: fimDoMes(hoje), categorias: [], busca: '', evento: '', tipo: 'projecao' }); },
+        texto: 'Pela projeção, sua conta fica negativa no fim do mês (' + reais(pj.final) + ').' });
+    }
+    var media = mediaDiaADia(), dia = agora.getDate(), dias = ultimoDia(agora.getFullYear(), agora.getMonth() + 1);
+    var ateHoje = totalDe(gastos.filter(function (g) { return !g.fixo && mesDe(diaLocal(g.data)) === mes; }));
+    var ritmo = dia >= 5 ? ateHoje / dia * dias : 0;
+    if (media > 0 && ritmo > media * 1.2 && ritmo - media >= 100) {
+      var extra = Math.round(ritmo - media);
+      var afetaObj = objetivos.some(function (o) { return planoDe(o).falta > 0; });
+      lista.push({ chave: 'ritmo-' + mes, alto: false, acao: abrirMes,
+        texto: 'No ritmo de agora, você vai gastar uns ' + reais(Math.round(ritmo)) + ' no dia a dia este mês, ' + reais(extra) + ' a mais que o normal.' +
+          (afetaObj ? ' Isso pode atrasar seus objetivos.' : '') });
+    }
+    objetivos.forEach(function (o) {
+      if (!o.criado || !o.prazo) return;
+      var ini = mesDe(diaLocal(o.criado)), T = Math.max(1, mesesEntre(ini, mesDe(o.prazo))), E = mesesEntre(ini, mes);
+      if (E < 1 || E >= T) return;
+      var g0 = o.inicial || 0, passo = (o.valor - g0) / T, esperado = g0 + passo * E, g = o.guardado || 0;
+      if (g < esperado - passo * 0.5) lista.push({ chave: 'obj-' + o.id + '-' + mes, alto: false, acao: function () { mostrarPlano([o]); },
+        texto: o.nome + ': pelo plano, você já deveria ter uns ' + reais(Math.round(esperado)) + ' guardados e tem ' + reais(g) +
+          '. Agora precisa guardar ' + reais(planoDe(o).porMes) + ' por mês.' });
+    });
+    var cap = capacidadeMensal(), abertos = objetivos.filter(function (o) { return planoDe(o).falta > 0; });
+    if (cap && abertos.length) {
+      var pede = abertos.reduce(function (sm, o) { return sm + planoDe(o).porMes; }, 0);
+      if (pede > cap.livre) lista.push({ chave: 'cabe-' + mes, alto: false, acao: function () { mostrarPlano(abertos); },
+        texto: (abertos.length === 1 ? 'Seu objetivo pede ' : 'Seus objetivos pedem ') + reais(pede) + ' por mês, mas sobram uns ' + reais(Math.max(0, cap.livre)) + '.' });
+    }
+    return lista;
+  }
+  function desenharAlertas() {
+    var box = $('alertas'); box.innerHTML = '';
+    var todos = calcularAlertas().filter(function (a) { return !vistos[a.chave]; });
+    // no máximo 2 à mostra, para o microfone continuar perto
+    var mostrar = alertasAbertos ? todos : todos.slice(0, 2);
+    mostrar.forEach(function (a) {
+      var d = document.createElement('div'); d.className = 'alerta' + (a.alto ? ' alto' : '');
+      var t = document.createElement('span'); t.textContent = '⚠️ ' + a.texto;
+      var x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Dispensar aviso');
+      x.addEventListener('click', function (ev) {
+        ev.stopPropagation(); vistos[a.chave] = Date.now();
+        // guarda só os avisos dos últimos 3 meses
+        Object.keys(vistos).forEach(function (k) { if (Date.now() - vistos[k] > 90 * 864e5) delete vistos[k]; });
+        localStorage.setItem(CHAVE_VISTOS, JSON.stringify(vistos)); desenharAlertas();
+      });
+      d.addEventListener('click', a.acao);
+      d.appendChild(t); d.appendChild(x); box.appendChild(d);
+    });
+    if (todos.length > mostrar.length) {
+      var mais = document.createElement('button'); mais.type = 'button';
+      mais.style.cssText = 'background:none;border:0;color:var(--suave);font-size:14px;margin-top:6px;padding:4px 0';
+      mais.textContent = '+ ' + (todos.length - mostrar.length) + (todos.length - mostrar.length === 1 ? ' aviso' : ' avisos');
+      mais.addEventListener('click', function () { alertasAbertos = true; desenharAlertas(); });
+      box.appendChild(mais);
+    }
+  }
+  var alertasAbertos = false;
   function fimDoMes(ymd) { var p = ymd.split('-'); return ymd.slice(0, 8) + String(ultimoDia(+p[0], +p[1])).padStart(2, '0'); }
   function nomeMes(mes) { var p = mes.split('-'); return new Date(+p[0], +p[1] - 1, 1).toLocaleDateString('pt-BR', { month: 'long' }); }
 
@@ -637,7 +725,8 @@
   var ocupado = false;
 
   function guardar(lista, frase, textoResposta) {
-    var ids = [];
+    var ids = [], antes = [];
+    try { antes = calcularAlertas().map(function (a) { return a.chave; }); } catch (e) {}
     lista.forEach(function (r) {
       var lembrado = aprendido[chaveDesc(r.descricao)];
       if (lembrado) r.categoria = lembrado;
@@ -649,7 +738,10 @@
     salvarTudo(); desenhar();
     $('frase').value = '';
     var resumo = lista.map(function (r) { var ev = r.evento && eventoPorId(r.evento); return reais(r.valor) + (original(r) ? ' (' + original(r) + ')' : '') + ' · ' + r.categoria + (ev ? ' · ' + ev.nome : ''); }).join(' + ');
-    if (textoResposta) dica(textoResposta); else dicaPadrao();
+    var novoAlerta = null;
+    try { novoAlerta = calcularAlertas().filter(function (a) { return antes.indexOf(a.chave) < 0; })[0]; } catch (e) {}
+    if (novoAlerta) dica((textoResposta ? textoResposta + ' ' : '') + '⚠️ ' + novoAlerta.texto, true);
+    else if (textoResposta) dica(textoResposta); else dicaPadrao();
     avisar('Ouvi “' + frase.trim() + '” → ' + resumo, function () {
       gastos = gastos.filter(function (x) { return ids.indexOf(x.id) < 0; });
       salvarTudo(); desenhar();
@@ -766,9 +858,11 @@
       } else if (r.acao === 'criar_objetivo' && r.objetivo) {
         historico = []; $('frase').value = '';
         var ob = r.objetivo, ex = acharObjetivo(ob.nome);
+        var novoObj = !ex;
         if (!ex) { ex = { id: novoId(), criado: new Date().toISOString() }; objetivos.push(ex); }
         ex.nome = ob.nome; ex.valor = ob.valor; ex.prazo = ob.prazo; ex.estimativa = !!ob.estimativa; ex.detalhes = ob.detalhes || '';
         if (ob.guardado || !ex.guardado) ex.guardado = ob.guardado || 0;
+        if (novoObj) ex.inicial = ex.guardado;
         salvarTudo(); desenhar(); mostrarPlano([ex]);
       } else if (r.acao === 'guardar_objetivo' && r.objetivo) {
         historico = []; $('frase').value = '';
@@ -1009,6 +1103,7 @@
 
   // ---------- lista ----------
   function desenhar() {
+    try { desenharAlertas(); } catch (e) { /* aviso nunca deve travar a tela */ }
     var agora = new Date(), mes = agora.getFullYear() + '-' + String(agora.getMonth() + 1).padStart(2, '0');
     var total = gastos.filter(function (g) { return diaLocal(g.data).slice(0, 7) === mes; })
                       .reduce(function (s, g) { return s + g.valor; }, 0);
