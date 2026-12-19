@@ -107,14 +107,19 @@
   #mesCard .barra { height: 8px; background: var(--linha); border-radius: 99px; overflow: hidden; display: flex; }
   #mesCard .barra i { display: block; height: 100%; background: var(--verde); }
   #mesCard .barra i.p { background: #e0a526; }
-  #pFixo { position: fixed; left: 0; right: 0; bottom: 0; max-width: 520px; margin: 0 auto; background: var(--cartao);
+  #pFixo, #pObj { position: fixed; left: 0; right: 0; bottom: 0; max-width: 520px; margin: 0 auto; background: var(--cartao);
     border-radius: 20px 20px 0 0; padding: 20px 16px calc(env(safe-area-inset-bottom) + 20px); display: none; z-index: 31; }
-  #pFixo.on { display: block; }
-  #pFixo h3 { margin: 0 0 6px; font-size: 18px; }
-  #pFixo label { display: block; font-size: 13px; color: var(--suave); margin: 12px 0 4px; }
-  #pFixo input { width: 100%; font-size: 17px; padding: 12px; border-radius: 12px; border: 1px solid var(--linha); background: var(--fundo); color: var(--texto); }
-  #pFixo .acoes { display: flex; gap: 8px; margin-top: 20px; }
-  #pFixo .acoes .btn { flex: 1; height: 48px; }
+  #pFixo.on, #pObj.on { display: block; }
+  #pFixo h3, #pObj h3 { margin: 0 0 6px; font-size: 18px; }
+  #pFixo label, #pObj label { display: block; font-size: 13px; color: var(--suave); margin: 12px 0 4px; }
+  #pFixo input, #pObj input { width: 100%; font-size: 17px; padding: 12px; border-radius: 12px; border: 1px solid var(--linha); background: var(--fundo); color: var(--texto); }
+  #pFixo .acoes, #pObj .acoes { display: flex; gap: 8px; margin-top: 20px; }
+  #pFixo .acoes .btn, #pObj .acoes .btn { flex: 1; height: 48px; }
+
+  .obj .barra { height: 6px; background: var(--linha); border-radius: 99px; overflow: hidden; margin-top: 6px; }
+  .obj .barra i { display: block; height: 100%; background: var(--verde); }
+  #pevTexto { font-size: 15px; line-height: 1.4; margin: 8px 0 4px; }
+  #pevTexto:empty { display: none; }
 
   /* painel de edição */
   #fundo { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; z-index: 30; }
@@ -212,6 +217,11 @@
     <ul id="listaFixos"></ul>
   </div>
 
+  <div id="secObj" style="display:none">
+    <h2>Objetivos</h2>
+    <ul id="listaObj"></ul>
+  </div>
+
   <div id="secEventos" style="display:none">
     <h2>Viagens e eventos</h2>
     <ul id="listaEventos"></ul>
@@ -253,11 +263,25 @@
     <h3 id="pevNome"></h3>
     <div class="grande" id="pevTotal"></div>
     <div class="sub" id="pevSub"></div>
+    <div id="pevTexto"></div>
     <div class="bloco" id="pevCats"></div>
     <div class="acoes">
       <button class="btn perigo" id="pevApagar" type="button">Apagar evento</button>
       <button class="btn sec" id="pevAtivar" type="button"></button>
       <button class="btn" id="pevFechar" type="button">Fechar</button>
+    </div>
+  </div>
+
+  <div id="pObj" role="dialog" aria-modal="true">
+    <h3>Objetivo</h3>
+    <label for="poNome">Nome</label><input id="poNome" type="text">
+    <label for="poValor">Quanto custa (R$)</label><input id="poValor" type="text" inputmode="decimal">
+    <label for="poPrazo">Até quando</label><input id="poPrazo" type="date">
+    <label for="poGuardado">Quanto já guardou (R$)</label><input id="poGuardado" type="text" inputmode="decimal">
+    <div class="acoes">
+      <button class="btn perigo" id="poApagar" type="button">Apagar</button>
+      <button class="btn sec" id="poCancelar" type="button">Cancelar</button>
+      <button class="btn" id="poSalvar" type="button">Salvar</button>
     </div>
   </div>
 
@@ -286,6 +310,8 @@
   var CHAVE_FIXOS = 'gastos.fixos.v1';
   var fixos = ler(CHAVE_FIXOS, []);   // renda e gastos que se repetem todo mês
   var aprendido = ler(CHAVE_APRENDIDO, {});
+  var CHAVE_OBJ = 'gastos.objetivos.v1';
+  var objetivos = ler(CHAVE_OBJ, []);   // { id, nome, valor, prazo, guardado, estimativa, detalhes, criado }
   var CHAVE_SALDO = 'gastos.saldo.v1';
   var CHAVE_SESSAO = 'gastos.sessao.v1', CHAVE_DONO = 'gastos.dono.v1';
   function sessao() { return localStorage.getItem(CHAVE_SESSAO) || ''; }
@@ -306,6 +332,7 @@
     gastos.forEach(function (g) { f[g.id] = semMod(g); });
     eventos.forEach(function (e) { f['e:' + e.id] = semMod(e); });
     fixos.forEach(function (x) { f['f:' + x.id] = semMod(x); });
+    objetivos.forEach(function (x) { f['o:' + x.id] = semMod(x); });
     return f;
   }
   function marcarMudancas() {
@@ -314,6 +341,7 @@
     var atuais = {};
     gastos.forEach(function (g) { atuais[g.id] = 1; if (foto[g.id] !== semMod(g)) { g.mod = agora; delete apagados[g.id]; } });
     eventos.forEach(function (e) { atuais['e:' + e.id] = 1; if (foto['e:' + e.id] !== semMod(e)) { e.mod = agora; delete apagados['e:' + e.id]; } });
+    objetivos.forEach(function (x) { atuais['o:' + x.id] = 1; if (foto['o:' + x.id] !== semMod(x)) { x.mod = agora; delete apagados['o:' + x.id]; } });
     fixos.forEach(function (x) { atuais['f:' + x.id] = 1; if (foto['f:' + x.id] !== semMod(x)) { x.mod = agora; delete apagados['f:' + x.id]; } });
     Object.keys(foto).forEach(function (id) { if (!atuais[id]) apagados[id] = agora; });
     foto = tirarFoto();
@@ -330,6 +358,7 @@
     gastos = juntarListas(gastos, remoto.gastos || [], '', apagados);
     eventos = juntarListas(eventos, remoto.eventos || [], 'e:', apagados);
     fixos = juntarListas(fixos, remoto.fixos || [], 'f:', apagados);
+    objetivos = juntarListas(objetivos, remoto.objetivos || [], 'o:', apagados);
     if (remoto.saldo && (!saldo || (remoto.saldo.mod || 0) > (saldo.mod || 0))) saldo = remoto.saldo;
     Object.keys(remoto.aprendido || {}).forEach(function (k) { if (!aprendido[k]) aprendido[k] = remoto.aprendido[k]; });
     if (ativoId && !eventoPorId(ativoId)) ativoId = '';
@@ -350,7 +379,7 @@
       juntar(j.dados);
       gravarLocal(); lancarFixos(); desenhar();
       return fetch('api/dados', { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, h),
-        body: JSON.stringify({ gastos: gastos, eventos: eventos, fixos: fixos, saldo: saldo, aprendido: aprendido, apagados: apagados }) });
+        body: JSON.stringify({ gastos: gastos, eventos: eventos, fixos: fixos, objetivos: objetivos, saldo: saldo, aprendido: aprendido, apagados: apagados }) });
     }).then(function (r) {
       if (!r.ok) throw 'erro';
       nuvem.estado = 'ok';
@@ -369,6 +398,7 @@
     localStorage.setItem(CHAVE_APRENDIDO, JSON.stringify(aprendido));
     localStorage.setItem(CHAVE_EVENTOS, JSON.stringify(eventos));
     localStorage.setItem(CHAVE_FIXOS, JSON.stringify(fixos));
+    localStorage.setItem(CHAVE_OBJ, JSON.stringify(objetivos));
     if (saldo) localStorage.setItem(CHAVE_SALDO, JSON.stringify(saldo)); else localStorage.removeItem(CHAVE_SALDO);
     if (ativoId) localStorage.setItem(CHAVE_ATIVO, ativoId); else localStorage.removeItem(CHAVE_ATIVO);
     foto = tirarFoto();
@@ -465,6 +495,87 @@
     var somaE = entradas.reduce(function (s, x) { return s + x[2]; }, 0), somaS = saidas.reduce(function (s, x) { return s + x[2]; }, 0);
     return { base: base, diaSaldo: diaSaldo, temSaldo: !!saldo, depois: depois, gastoDepois: gastoDepois,
       entradas: entradas, saidas: saidas, final: Math.round((base + somaE - gastoDepois - somaS) * 100) / 100 };
+  }
+  // ---------- objetivos ----------
+  function acharObjetivo(nome) {
+    var k = chaveDesc(nome); if (!k) return null;
+    return objetivos.find(function (o) { return chaveDesc(o.nome) === k; }) ||
+           objetivos.find(function (o) { var n = chaveDesc(o.nome); return n.indexOf(k) >= 0 || k.indexOf(n) >= 0; }) || null;
+  }
+  function mesesAte(prazo) {
+    var h = diaLocal(new Date().toISOString());
+    return Math.max(1, (+prazo.slice(0, 4) - +h.slice(0, 4)) * 12 + (+prazo.slice(5, 7) - +h.slice(5, 7)));
+  }
+  function planoDe(o) {
+    var falta = Math.max(0, o.valor - (o.guardado || 0)), meses = mesesAte(o.prazo);
+    return { falta: falta, meses: meses, porMes: Math.ceil(falta / meses), pct: o.valor ? Math.min(100, (o.guardado || 0) / o.valor * 100) : 0 };
+  }
+  // Quanto sobra por mês, em média: renda - fixos - média dos gastos do dia a dia (últimos 3 meses fechados).
+  function capacidadeMensal() {
+    var mes = mesDe(diaLocal(new Date().toISOString()));
+    var renda = fixos.filter(function (f) { return f.tipo === 'renda' && valeNoMes(f, mes); }).reduce(function (s, f) { return s + f.valor; }, 0);
+    if (!renda) return null;
+    var fixo = fixos.filter(function (f) { return f.tipo === 'gasto' && valeNoMes(f, mes); }).reduce(function (s, f) { return s + f.valor; }, 0);
+    var hoje = new Date(), meses = [], soma = 0;
+    for (var i = 1; i <= 3; i++) {
+      var d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1), m = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      var t = totalDe(gastos.filter(function (g) { return !g.fixo && mesDe(diaLocal(g.data)) === m; }));
+      if (t > 0) { meses.push(m); soma += t; }
+    }
+    var variavel, base;
+    if (meses.length) { variavel = soma / meses.length; base = meses.length + (meses.length === 1 ? ' mês' : ' meses'); }
+    else {   // sem meses fechados: usa este mês até agora, projetado para o mês inteiro
+      var dia = hoje.getDate(), dias = ultimoDia(hoje.getFullYear(), hoje.getMonth() + 1);
+      var ate = totalDe(gastos.filter(function (g) { return !g.fixo && mesDe(diaLocal(g.data)) === mes; }));
+      variavel = dia >= 7 ? ate / dia * dias : ate; base = 'este mês';
+    }
+    return { renda: renda, fixo: fixo, variavel: Math.round(variavel), livre: Math.round(renda - fixo - variavel), base: base };
+  }
+  function mostrarPlano(lista) {
+    var cap = capacidadeMensal(), linhas = [], textos = [];
+    var somaMes = lista.reduce(function (s, o) { return s + planoDe(o).porMes; }, 0);
+    var outros = objetivos.filter(function (o) { return lista.indexOf(o) < 0; }).reduce(function (s, o) { return s + planoDe(o).porMes; }, 0);
+    lista.forEach(function (o) {
+      var pl = planoDe(o), quando = nomeMes(mesDe(o.prazo)) + ' de ' + o.prazo.slice(0, 4);
+      if (!pl.falta) { textos.push(o.nome + ': você já juntou tudo! 🎉'); return; }
+      textos.push(o.nome + ': faltam ' + reais(pl.falta) + ' até ' + quando + '. Guarde ' + reais(pl.porMes) + ' por mês, por ' + pl.meses + (pl.meses === 1 ? ' mês.' : ' meses.'));
+      linhas.push([o.nome + (o.estimativa ? ' (valor estimado)' : ''), o.valor]);
+      if (o.detalhes) linhas.push(['   ' + o.detalhes, null]);
+      if (o.guardado) linhas.push(['   Já guardado', o.guardado]);
+      linhas.push(['   Guardar por mês', pl.porMes]);
+    });
+    if (!cap) textos.push('Para eu dizer se cabe no seu orçamento, me conte sua renda (ex.: “meu salário é 5 mil e cai dia 5”).');
+    else {
+      var livre = cap.livre - outros;
+      linhas.push(['Sua sobra média por mês' + (outros ? ', já tirando os outros objetivos' : ''), livre]);
+      linhas.push(['   Renda ' + reais(cap.renda) + ' − fixos ' + reais(cap.fixo) + ' − dia a dia ' + reais(cap.variavel) + ' (' + cap.base + ')', null]);
+      if (somaMes <= livre) textos.push('Cabe no seu orçamento: ainda sobram uns ' + reais(livre - somaMes) + ' por mês.');
+      else if (lista.length === 1) {
+        var o1 = lista[0], pl1 = planoDe(o1);
+        if (livre <= 0) textos.push('Do jeito que está, não sobra dinheiro no mês. Vale cortar algum gasto ou aumentar a renda antes.');
+        else {
+          var mesesPrec = Math.ceil(pl1.falta / livre), d = new Date(); d.setMonth(d.getMonth() + mesesPrec);
+          var cabe = Math.round((o1.guardado || 0) + livre * pl1.meses);
+          textos.push('Está apertado: faltam ' + reais(somaMes - livre) + ' por mês. Dá para adiar para ' + d.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }) +
+            (somaMes - livre <= cap.variavel * 0.3 ? ', ou cortar ' + reais(somaMes - livre) + ' por mês no dia a dia' : '') + ', ou baixar o valor para ' + reais(cabe) + ' no total.');
+        }
+      } else textos.push('Juntos, os objetivos pedem ' + reais(somaMes) + ' por mês, mas sobram uns ' + reais(livre) + '. Algum vai precisar esperar ou ficar mais barato.');
+    }
+    dica(textos[0]); objAberto = null;
+    $('pevNome').textContent = lista.length === 1 ? lista[0].nome : 'Seus objetivos';
+    $('pevTotal').textContent = reais(somaMes) + ' por mês';
+    $('pevSub').textContent = lista.length === 1 ? 'Até ' + nomeMes(mesDe(lista[0].prazo)) + ' de ' + lista[0].prazo.slice(0, 4) : lista.length + ' objetivos';
+    $('pevTexto').textContent = textos.join(' ');
+    var box = $('pevCats'); box.innerHTML = '';
+    linhas.forEach(function (l) {
+      var dv = document.createElement('div'); dv.className = 'linha';
+      var a = document.createElement('span'); a.textContent = l[0];
+      if (l[1] === null) { a.style.color = 'var(--suave)'; a.style.fontSize = '13px'; dv.appendChild(a); }
+      else { var b = document.createElement('b'); b.textContent = reais(l[1]); dv.appendChild(a); dv.appendChild(b); }
+      box.appendChild(dv);
+    });
+    $('pevAtivar').style.display = 'none'; $('pevApagar').style.display = 'none';
+    $('fundo').classList.add('on'); $('pEvento').classList.add('on');
   }
   function fimDoMes(ymd) { var p = ymd.split('-'); return ymd.slice(0, 8) + String(ultimoDia(+p[0], +p[1])).padStart(2, '0'); }
   function nomeMes(mes) { var p = mes.split('-'); return new Date(+p[0], +p[1] - 1, 1).toLocaleDateString('pt-BR', { month: 'long' }); }
@@ -570,6 +681,7 @@
         frase: frase, historico: historico, hoje: diaLocal(new Date().toISOString()),
         eventos: eventos.map(function (e) { return e.nome; }),
         evento_ativo: eventoAtivo() ? eventoAtivo().nome : '',
+        objetivos: objetivos.map(function (o) { return o.nome + ' (' + reais(o.valor) + ' até ' + fmtCurta(o.prazo) + '/' + o.prazo.slice(0, 4) + ', guardado ' + reais(o.guardado || 0) + ')'; }),
         saldo: saldo ? reais(saldo.valor) + ' em ' + fmtCurta(diaLocal(saldo.quando)) : '',
         fixos: fixos.map(function (f) { return f.descricao + ' (' + (f.tipo === 'renda' ? 'renda' : 'gasto') + ', ' + reais(f.valor) + ', dia ' + f.dia + (f.ate ? ', até ' + f.ate : '') + ')'; })
       })
@@ -651,6 +763,40 @@
         salvarTudo(); lancarFixos(); desenhar();
         if (r.consulta && r.consulta.tipo === 'projecao') responderConsulta(r.consulta);
         else dica(r.resposta || 'Anotei.');
+      } else if (r.acao === 'criar_objetivo' && r.objetivo) {
+        historico = []; $('frase').value = '';
+        var ob = r.objetivo, ex = acharObjetivo(ob.nome);
+        if (!ex) { ex = { id: novoId(), criado: new Date().toISOString() }; objetivos.push(ex); }
+        ex.nome = ob.nome; ex.valor = ob.valor; ex.prazo = ob.prazo; ex.estimativa = !!ob.estimativa; ex.detalhes = ob.detalhes || '';
+        if (ob.guardado || !ex.guardado) ex.guardado = ob.guardado || 0;
+        salvarTudo(); desenhar(); mostrarPlano([ex]);
+      } else if (r.acao === 'guardar_objetivo' && r.objetivo) {
+        historico = []; $('frase').value = '';
+        var og = acharObjetivo(r.objetivo.nome);
+        if (!og) dica('Não achei o objetivo “' + r.objetivo.nome + '”.', true);
+        else {
+          var antes = og.guardado || 0;
+          og.guardado = Math.round(((r.objetivo.estimativa ? 0 : antes) + r.objetivo.guardado) * 100) / 100;
+          salvarTudo(); desenhar();
+          var plg = planoDe(og);
+          dica(og.nome + ': guardado ' + reais(og.guardado) + ' de ' + reais(og.valor) + '.' + (plg.falta ? ' Faltam ' + reais(plg.falta) + ' (' + reais(plg.porMes) + ' por mês).' : ' Você chegou lá! 🎉'));
+          avisar('Atualizei ' + og.nome + '.', function () { og.guardado = antes; salvarTudo(); desenhar(); });
+        }
+      } else if (r.acao === 'remover_objetivo' && r.objetivo) {
+        historico = []; $('frase').value = '';
+        var orm = acharObjetivo(r.objetivo.nome), irm = objetivos.indexOf(orm);
+        if (!orm) dica('Não achei o objetivo “' + r.objetivo.nome + '”.', true);
+        else {
+          objetivos.splice(irm, 1); salvarTudo(); desenhar();
+          dica('Tirei o objetivo ' + orm.nome + '.');
+          avisar('Objetivo removido.', function () { objetivos.splice(irm, 0, orm); salvarTudo(); desenhar(); });
+        }
+      } else if (r.acao === 'ver_objetivo') {
+        historico = []; $('frase').value = '';
+        var ov = r.objetivo && r.objetivo.nome ? acharObjetivo(r.objetivo.nome) : null;
+        if (ov) mostrarPlano([ov]);
+        else if (objetivos.length) mostrarPlano(objetivos.slice());
+        else dica('Você ainda não tem objetivos. Diga, por exemplo: “quero viajar pra Alemanha em setembro do ano que vem”.');
       } else if (r.acao === 'remover_fixo') {
         historico = []; $('frase').value = '';
         var tirados = [];
@@ -882,6 +1028,18 @@
       $('mesSaiu').textContent = 'Saiu ' + reais(nm.saiu) + (nm.aPagar ? ' + ' + reais(nm.aPagar) + ' a pagar' : '');
       $('mesRenda').textContent = 'Entra ' + reais(nm.renda);
     }
+    var lo = $('listaObj'); lo.innerHTML = '';
+    $('secObj').style.display = objetivos.length ? '' : 'none';
+    objetivos.slice().sort(function (a, b) { return a.prazo < b.prazo ? -1 : 1; }).forEach(function (o) {
+      var pl = planoDe(o), li = document.createElement('li'); li.className = 'obj';
+      li.innerHTML = '<div class="info" style="flex:1;min-width:0"><div class="desc"></div><div class="cat"></div><div class="barra"><i></i></div></div><div class="val"></div>';
+      li.querySelector('.desc').textContent = '🎯 ' + o.nome;
+      li.querySelector('.cat').textContent = pl.falta ? reais(pl.porMes) + '/mês até ' + nomeMesAno(mesDe(o.prazo)) : 'Completo! 🎉';
+      li.querySelector('.barra i').style.width = pl.pct + '%';
+      li.querySelector('.val').textContent = reais(o.guardado || 0) + ' / ' + reais(o.valor);
+      li.addEventListener('click', function () { mostrarPlano([o]); objAberto = o.id; $('pevAtivar').style.display = ''; $('pevAtivar').textContent = 'Editar'; });
+      lo.appendChild(li);
+    });
     var lf = $('listaFixos'); lf.innerHTML = '';
     $('secFixos').style.display = fixos.length ? '' : 'none';
     fixos.slice().sort(function (a, b) { return (a.tipo === 'renda' ? 0 : 1) - (b.tipo === 'renda' ? 0 : 1) || a.dia - b.dia; }).forEach(function (f) {
@@ -1030,8 +1188,9 @@
   var eventoAberto = null;
   function abrirEvento(id) {
     var e = eventoPorId(id); if (!e) return;
-    eventoAberto = id;
+    eventoAberto = id; objAberto = null;
     var gs = gastosDoEvento(id);
+    $('pevTexto').textContent = '';
     $('pevNome').textContent = e.nome;
     $('pevTotal').textContent = reais(totalDe(gs));
     var dias = gs.map(function (g) { return diaLocal(g.data); }).sort();
@@ -1119,6 +1278,7 @@
     }
     dica(texto);
     // painel com o detalhe
+    $('pevTexto').textContent = ''; objAberto = null;
     $('pevNome').textContent = c.titulo;
     $('pevTotal').textContent = reais(total);
     $('pevSub').textContent = c.tipo === 'saldo_mes' ? 'Sobra prevista · ' + periodo : c.tipo === 'projecao' ? 'Projeção ' + periodo : lista.length + (lista.length === 1 ? ' gasto' : ' gastos') + ' · ' + periodo;
@@ -1133,7 +1293,35 @@
     $('pevAtivar').style.display = 'none'; $('pevApagar').style.display = 'none';
     $('fundo').classList.add('on'); $('pEvento').classList.add('on');
   }
+  var objAberto = null;
+  function abrirObj(id) {
+    var o = objetivos.find(function (x) { return x.id === id; }); if (!o) return;
+    objAberto = id; $('pEvento').classList.remove('on');
+    $('poNome').value = o.nome; $('poValor').value = o.valor.toFixed(2).replace('.', ',');
+    $('poPrazo').value = o.prazo; $('poGuardado').value = (o.guardado || 0).toFixed(2).replace('.', ',');
+    $('fundo').classList.add('on'); $('pObj').classList.add('on');
+  }
+  function fecharObj() { objAberto = null; $('pObj').classList.remove('on'); $('fundo').classList.remove('on'); }
+  function numero(t) { return parseFloat(String(t).replace(/\./g, '').replace(',', '.')); }
+  $('poCancelar').addEventListener('click', fecharObj);
+  $('fundo').addEventListener('click', function () { $('pObj').classList.remove('on'); objAberto = null; });
+  $('poSalvar').addEventListener('click', function () {
+    var o = objetivos.find(function (x) { return x.id === objAberto; }); if (!o) return fecharObj();
+    var v = numero($('poValor').value), g = numero($('poGuardado').value || '0'), pz = $('poPrazo').value;
+    if (!(v > 0)) { $('poValor').focus(); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(pz)) { $('poPrazo').focus(); return; }
+    if (v !== o.valor) o.estimativa = false;
+    o.nome = $('poNome').value.trim() || o.nome; o.valor = Math.round(v * 100) / 100; o.prazo = pz; o.guardado = g > 0 ? Math.round(g * 100) / 100 : 0;
+    salvarTudo(); desenhar(); fecharObj(); avisar('Objetivo atualizado.', null);
+  });
+  $('poApagar').addEventListener('click', function () {
+    var i = objetivos.findIndex(function (x) { return x.id === objAberto; }); if (i < 0) return fecharObj();
+    var o = objetivos.splice(i, 1)[0];
+    salvarTudo(); desenhar(); fecharObj();
+    avisar('Objetivo apagado.', function () { objetivos.splice(i, 0, o); salvarTudo(); desenhar(); });
+  });
   $('pevAtivar').addEventListener('click', function () {
+    if (objAberto) { abrirObj(objAberto); return; }
     ativoId = ativoId === eventoAberto ? '' : eventoAberto;
     salvarTudo(); desenhar(); abrirEvento(eventoAberto);
   });
@@ -1191,7 +1379,7 @@
 
   // ---------- contas ----------
   function limparAparelho() {
-    [CHAVE, CHAVE_APRENDIDO, CHAVE_EVENTOS, CHAVE_ATIVO, CHAVE_FIXOS, CHAVE_SALDO, CHAVE_APAGADOS, CHAVE_FOTO, CHAVE_CODIGO, CHAVE_SESSAO, CHAVE_DONO]
+    [CHAVE, CHAVE_APRENDIDO, CHAVE_EVENTOS, CHAVE_ATIVO, CHAVE_FIXOS, CHAVE_OBJ, CHAVE_SALDO, CHAVE_APAGADOS, CHAVE_FOTO, CHAVE_CODIGO, CHAVE_SESSAO, CHAVE_DONO]
       .forEach(function (k) { localStorage.removeItem(k); });
   }
   $('sairConta').addEventListener('click', function () {
@@ -1199,7 +1387,7 @@
     var h = cab();
     // última cópia antes de limpar este aparelho
     fetch('api/dados', { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, h),
-      body: JSON.stringify({ gastos: gastos, eventos: eventos, fixos: fixos, saldo: saldo, aprendido: aprendido, apagados: apagados }) })
+      body: JSON.stringify({ gastos: gastos, eventos: eventos, fixos: fixos, objetivos: objetivos, saldo: saldo, aprendido: aprendido, apagados: apagados }) })
       .catch(function () {}).then(function () {
         return fetch('api/conta', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, h), body: JSON.stringify({ acao: 'sair' }) }).catch(function () {});
       }).then(function () { limparAparelho(); location.reload(); });

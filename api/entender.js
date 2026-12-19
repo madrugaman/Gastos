@@ -10,7 +10,7 @@ export const MOEDAS = ['BRL', 'EUR', 'USD', 'GBP', 'CHF', 'ARS', 'CLP', 'UYU', '
 export const CATEGORIAS = ['Alimentação', 'Mercado', 'Transporte', 'Casa', 'Saúde', 'Lazer', 'Compras', 'Educação', 'Cuidados pessoais', 'Outros'];
 
 const Resposta = z.object({
-  acao: z.enum(['registrar', 'perguntar', 'nada', 'criar_evento', 'encerrar_evento', 'total_evento', 'consultar', 'definir_fixos', 'remover_fixo', 'definir_saldo']),
+  acao: z.enum(['registrar', 'perguntar', 'nada', 'criar_evento', 'encerrar_evento', 'total_evento', 'consultar', 'definir_fixos', 'remover_fixo', 'definir_saldo', 'criar_objetivo', 'guardar_objetivo', 'remover_objetivo', 'ver_objetivo']),
   gastos: z.array(z.object({
     valor: z.number(),
     categoria: z.enum(CATEGORIAS),
@@ -29,6 +29,14 @@ const Resposta = z.object({
     ate: z.string(),
   })),
   saldo: z.number(),
+  objetivo: z.object({
+    nome: z.string(),
+    valor: z.number(),
+    prazo: z.string(),
+    guardado: z.number(),
+    estimativa: z.boolean(),
+    detalhes: z.string(),
+  }),
   consulta: z.object({
     titulo: z.string(),
     inicio: z.string(),
@@ -43,7 +51,7 @@ const Resposta = z.object({
   resposta: z.string(),
 });
 
-function montarSistema(hoje, eventos, ativo, fixos, saldo) {
+function montarSistema(hoje, eventos, ativo, fixos, saldo, objetivos) {
   const fixosTxt = fixos.length ? fixos.map(f => '"' + f + '"').join(', ') : 'nenhum';
   return `Você é o assistente de um app brasileiro de anotar gastos por voz.
 O texto do usuário vem do reconhecimento de voz do iPhone e pode ter erros, palavras repetidas ou números escritos por extenso.
@@ -51,6 +59,7 @@ O texto do usuário vem do reconhecimento de voz do iPhone e pode ter erros, pal
 Hoje é ${hoje} (ano-mês-dia).
 Eventos que já existem (viagens, festas etc.): ${eventos.length ? eventos.map(e => '"' + e + '"').join(', ') : 'nenhum'}.
 Saldo informado pela pessoa: ${saldo || 'nenhum'}.
+Objetivos da pessoa: ${objetivos.length ? objetivos.map(o => '"' + o + '"').join(', ') : 'nenhum'}.
 Evento ativo agora: ${ativo ? '"' + ativo + '"' : 'nenhum'}.
 
 Para cada gasto, descubra:
@@ -93,9 +102,17 @@ Escolha a acao:
 - "definir_saldo": a pessoa diz quanto dinheiro tem AGORA na conta ("hoje tenho 1000 reais", "meu saldo é 2.350", "tenho 500 na conta"). Ponha o valor em "saldo" (pode ser negativo se ela disser que está no vermelho). Se a mesma frase também trouxer renda ou fixos, ponha-os em "fixos" que o app guarda os dois. Em "resposta" confirme curto.
 - Para PROJEÇÕES ("quanto vou ter no fim do mês?", "quanto vou ter em março?", "faz uma projeção até junho"): acao "consultar" com consulta.tipo "projecao", consulta.inicio = hoje e consulta.fim = a data final (o último dia do mês citado; "fim do mês" = último dia deste mês; sem data, fim deste mês). Aqui fim PODE ser no futuro. O app faz a conta com saldo, rendas e fixos.
   Se a frase traz saldo, renda ou fixos E pede projeção, use "definir_saldo" (com "fixos" preenchido) e ponha consulta.tipo "projecao" com a data final: o app guarda e já mostra a projeção.
+- "criar_objetivo": a pessoa quer juntar dinheiro para algo ("quero viajar pra Alemanha em setembro do ano que vem", "quero trocar de carro até dezembro", "quero juntar 20 mil pra reserva"). Preencha "objetivo":
+  nome curto ("Viagem Alemanha"); prazo AAAA-MM-DD (o dia 1 do mês citado, salvo se disser o dia; "ano que vem" = ${Number(hoje.slice(0, 4)) + 1}); guardado = quanto já tem guardado para isso (0 se não disser); valor = custo total em reais.
+  Se a pessoa disser o valor, use-o com estimativa false.
+  Se NÃO disser o valor, converse antes de estimar: use acao "perguntar" com UMA pergunta curta que ajude a estimar (para viagem: quantos dias, quantas pessoas e se já tem passagem; para outras coisas: o que for essencial), e diga que pode estimar se ela preferir. Quando ela responder (ou pedir para você estimar), use "criar_objetivo" com uma estimativa realista em reais pelos preços atuais que você conhece, estimativa true, e em "detalhes" a conta resumida em uma linha (ex.: "Passagem R$ 5.000 + hotel 10 noites R$ 4.000 + comida e passeios R$ 4.000"). Se faltar o prazo, pergunte.
+  O app calcula quanto guardar por mês; em "resposta" diga só algo curto como "Montei o plano da Viagem Alemanha."
+- "guardar_objetivo": a pessoa conta que separou dinheiro para um objetivo ("guardei 500 pra viagem", "já tenho 3 mil pra viagem"). objetivo.nome = nome exato do objetivo existente mais parecido; objetivo.guardado = o valor falado; objetivo.estimativa = true se ela disse o TOTAL que já tem ("já tenho 3 mil"), false se disse quanto acrescentou ("guardei mais 500"). valor 0, prazo "".
+- "remover_objetivo": a pessoa desistiu ou já realizou ("desisti do carro", "já fiz a viagem"). objetivo.nome = nome exato.
+- "ver_objetivo": a pessoa pergunta como está um objetivo ("como está a viagem?", "quanto falta pra Alemanha?", "vou conseguir?"). objetivo.nome = nome exato (ou "" para todos).
 - "perguntar": quando falta o valor ou não dá para entender. Faça uma pergunta curta em "resposta" e deixe "gastos" vazio.
 - "nada": quando a frase não é nenhum desses casos (ex.: "oi"). Responda curto em "resposta".
-Quando a acao não usar um campo, deixe "gastos" e "fixos" vazios, "saldo" 0, "evento" como "" e "consulta" com textos vazios, listas vazias e tipo "total".
+Quando a acao não usar um campo, deixe "gastos" e "fixos" vazios, "saldo" 0, "objetivo" com textos vazios, números 0 e estimativa false, "evento" como "" e "consulta" com textos vazios, listas vazias e tipo "total".
 
 "resposta" é uma frase curta e simpática em português do Brasil, que o app mostra na tela. Ao registrar, confirme o que anotou, por exemplo "Anotei R$ 35,00 de almoço na Viagem Alemanha."`;
 }
@@ -165,6 +182,8 @@ export default async function handler(req, res) {
     .filter(e => typeof e === 'string').map(e => e.slice(0, 60)).slice(-30);
   const fixosNomes = (Array.isArray(corpo.fixos) ? corpo.fixos : [])
     .filter(e => typeof e === 'string').map(e => e.slice(0, 60)).slice(0, 40);
+  const objetivosNomes = (Array.isArray(corpo.objetivos) ? corpo.objetivos : [])
+    .filter(e => typeof e === 'string').map(e => e.slice(0, 80)).slice(0, 20);
   const saldoTxt = typeof corpo.saldo === 'string' ? corpo.saldo.slice(0, 80) : '';
   const ativo = typeof corpo.evento_ativo === 'string' ? corpo.evento_ativo.slice(0, 60) : '';
 
@@ -187,7 +206,7 @@ export default async function handler(req, res) {
     const resposta = await obterCliente().messages.parse({
       model: process.env.MODELO_IA || 'claude-haiku-5-5',
       max_tokens: 4000,
-      system: montarSistema(hoje, eventos, ativo, fixosNomes, saldoTxt),
+      system: montarSistema(hoje, eventos, ativo, fixosNomes, saldoTxt, objetivosNomes),
       output_config: { effort: process.env.ESFORCO_IA || 'medium', format: zodOutputFormat(Resposta) },
       messages,
     });
@@ -228,6 +247,22 @@ export default async function handler(req, res) {
     })).filter(f => f.descricao);
     if (saida.acao === 'definir_fixos' && !saida.fixos.some(f => f.valor > 0)) saida.acao = 'perguntar';
     if (saida.acao === 'remover_fixo' && !saida.fixos.length) saida.acao = 'perguntar';
+    if (saida.objetivo) {
+      const o = saida.objetivo;
+      o.nome = (o.nome || '').trim().slice(0, 60);
+      o.valor = Math.round(Math.max(0, o.valor || 0) * 100) / 100;
+      o.guardado = Math.round(Math.max(0, o.guardado || 0) * 100) / 100;
+      o.detalhes = (o.detalhes || '').trim().slice(0, 300);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(o.prazo || '')) o.prazo = '';
+      if (saida.acao === 'criar_objetivo' && (!o.nome || !o.valor || !o.prazo || o.prazo <= hoje)) {
+        saida.acao = 'perguntar';
+        saida.resposta = !o.prazo || o.prazo <= hoje ? 'Até quando você quer conseguir isso?'
+          : !o.valor ? 'Quanto você imagina gastar? Se preferir, me dê alguns detalhes que eu estimo.' : 'Qual é o objetivo?';
+      }
+      if (['guardar_objetivo', 'remover_objetivo'].includes(saida.acao) && !o.nome) saida.acao = 'perguntar';
+      if (saida.acao === 'guardar_objetivo' && !o.guardado) saida.acao = 'perguntar';
+    }
+    if (saida.acao === 'perguntar' && !(saida.resposta || '').trim()) saida.resposta = 'Pode me dar mais detalhes?';
     saida.saldo = Math.round((Number(saida.saldo) || 0) * 100) / 100;
     if (saida.acao === 'definir_saldo') saida.fixos = saida.fixos.filter(f => f.valor > 0);
     if (saida.consulta && saida.consulta.tipo === 'projecao') {
